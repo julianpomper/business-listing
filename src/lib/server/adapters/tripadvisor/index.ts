@@ -57,15 +57,18 @@ export class TripAdvisorAdapter implements PlatformAdapter {
 	 */
 	async fetchListing(
 		externalId: string,
-		_credentials: AdapterCredentials
+		credentials: AdapterCredentials
 	): Promise<AdapterLocation | null> {
 		try {
 			const url = new URL(`${TA_API_BASE}/location/${encodeURIComponent(externalId)}/details`);
-			url.searchParams.set('key', this.apiKey);
+			// Prefer per-account key passed via credentials; fall back to operator env-var.
+			// Note: TripAdvisor requires the key as a query param — ensure log middleware
+			// redacts the `key` parameter to avoid leaking it in server access logs.
+			url.searchParams.set('key', credentials.apiKey ?? this.apiKey);
 			url.searchParams.set('language', 'en');
 
 			const resp = await fetch(url.toString(), {
-				headers: { Accept: 'application/json', Origin: 'https://tripadvisor.com' }
+				headers: { Accept: 'application/json' }
 			});
 
 			if (!resp.ok) return null;
@@ -82,15 +85,15 @@ export class TripAdvisorAdapter implements PlatformAdapter {
 	 */
 	async fetchReviews(
 		externalId: string,
-		_credentials: AdapterCredentials
+		credentials: AdapterCredentials
 	): Promise<AdapterReview[]> {
 		try {
 			const url = new URL(`${TA_API_BASE}/location/${encodeURIComponent(externalId)}/reviews`);
-			url.searchParams.set('key', this.apiKey);
+			url.searchParams.set('key', credentials.apiKey ?? this.apiKey);
 			url.searchParams.set('language', 'en');
 
 			const resp = await fetch(url.toString(), {
-				headers: { Accept: 'application/json', Origin: 'https://tripadvisor.com' }
+				headers: { Accept: 'application/json' }
 			});
 
 			if (!resp.ok) return [];
@@ -194,7 +197,7 @@ export class TripAdvisorAdapter implements PlatformAdapter {
 			}
 
 			const resp = await fetch(url.toString(), {
-				headers: { Accept: 'application/json', Origin: 'https://tripadvisor.com' }
+				headers: { Accept: 'application/json' }
 			});
 
 			if (!resp.ok) return [];
