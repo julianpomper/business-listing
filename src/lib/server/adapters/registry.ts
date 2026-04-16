@@ -50,7 +50,9 @@ export function resetAdapterInstances(): void {
 import { getGoogleAdapter } from './google/index.js';
 import { getFacebookAdapter } from './facebook/index.js';
 import { getAppleAdapter } from './apple/index.js';
+import { getBingAdapter } from './bing/index.js';
 
 registerAdapter('google', () => getGoogleAdapter());
 registerAdapter('facebook', () => getFacebookAdapter());
 registerAdapter('apple', () => getAppleAdapter());
+registerAdapter('bing', () => getBingAdapter());
