@@ -116,6 +116,27 @@ services:
     networks:
       - listflow
 
+  # Sync queue worker — processes BullMQ jobs against Valkey
+  sync-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: node --import tsx/esm src/workers/sync.ts
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL:-postgresql://listflow:changeme@db:5432/listflow}
+      VALKEY_URL: ${VALKEY_URL:-redis://valkey:6379}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-5}
+    depends_on:
+      db:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - listflow
+
   keycloak:
     image: quay.io/keycloak/keycloak:26.0
     # start-dev uses an embedded H2 DB by default; we override to use Postgres.
