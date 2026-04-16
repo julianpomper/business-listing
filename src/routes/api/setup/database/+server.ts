@@ -22,8 +22,14 @@ export const POST = async (event: RequestEvent) => {
 		throw error(403, 'Setup already complete');
 	}
 
-	const body = await event.request.json();
-	const action = body?.action as string | undefined;
+	let body: unknown;
+	try {
+		body = await event.request.json();
+	} catch {
+		throw error(400, 'Invalid JSON body');
+	}
+
+	const action = (body as Record<string, unknown>)?.action as string | undefined;
 
 	if (action === 'verify') {
 		const result = await verifyDatabaseConnection();
