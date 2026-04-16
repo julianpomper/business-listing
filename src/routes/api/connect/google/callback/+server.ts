@@ -6,7 +6,11 @@
  *
  * SECURITY NOTE: Tokens are encrypted with AES-256-GCM before INSERT.
  * The encryption key is loaded from ENCRYPTION_KEY env var (32-byte hex string).
- * Full encryption helper is wired in EAS-7; this file has the integration points marked.
+ *
+ * SECURITY NOTE: requireAuth + session accountId binding prevents tenant takeover.
+ * An attacker who somehow obtained a valid state token for account A cannot use it
+ * from account B's browser session, because the session accountId is verified against
+ * the state's accountId before any tokens are stored.
  */
 import { redirect } from '@sveltejs/kit';
 import type { RequestEvent } from '@sveltejs/kit';
@@ -14,9 +18,15 @@ import { db } from '$lib/server/db.js';
 import { platformConnections } from '$lib/server/db/schema/index.js';
 import { and, eq } from 'drizzle-orm';
 import { getGoogleAdapter } from '$lib/server/adapters/google/index.js';
-import { encryptToken, decryptToken, verifyOAuthState } from '$lib/server/crypto.js';
+import { encryptToken, verifyOAuthState } from '$lib/server/crypto.js';
+import { requireAuth } from '$lib/server/auth/guards.js';
 
 export async function GET(event: RequestEvent) {
+	// Require an authenticated session — the OAuth redirect arrives in the user's
+	// browser, so the session cookie is present. Rejects expired/absent sessions
+	// before any token exchange occurs.
+	const sessionUser = requireAuth(event);
+
 	const { searchParams } = event.url;
 	const code = searchParams.get('code');
 	const state = searchParams.get('state');
@@ -33,6 +43,12 @@ export async function GET(event: RequestEvent) {
 		redirect(302, '/settings/connections?error=invalid_state');
 	}
 	const accountId = statePayload.accountId as string;
+
+	// Bind accountId to session: reject if the authenticated user's account does not
+	// match the account encoded in the state. This is the primary tenant-isolation guard.
+	if (sessionUser.accountId !== accountId) {
+		redirect(302, '/settings/connections?error=account_mismatch');
+	}
 
 	const adapter = getGoogleAdapter();
 	const redirectUri = `${event.url.origin}/api/connect/google/callback`;
@@ -94,6 +110,3 @@ export async function GET(event: RequestEvent) {
 	// Redirect to connections settings page
 	redirect(302, '/settings/connections?connected=google');
 }
-
-// Re-export to avoid tree-shaking of unused import
-export { decryptToken };

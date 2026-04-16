@@ -54,10 +54,11 @@ export class FoursquareAdapter implements PlatformAdapter {
 
 	// ─── Auth header ──────────────────────────────────────────────────────────────
 
-	private get headers(): Record<string, string> {
+	/** Build request headers, preferring a per-account key over the operator env-var. */
+	private authHeaders(credentialsApiKey?: string): Record<string, string> {
 		return {
 			Accept: 'application/json',
-			Authorization: `fsq ${this.apiKey}`
+			Authorization: `fsq ${credentialsApiKey ?? this.apiKey}`
 		};
 	}
 
@@ -68,12 +69,12 @@ export class FoursquareAdapter implements PlatformAdapter {
 	 */
 	async fetchListing(
 		externalId: string,
-		_credentials: AdapterCredentials
+		credentials: AdapterCredentials
 	): Promise<AdapterLocation | null> {
 		try {
 			const resp = await fetch(
 				`${FSQ_API_BASE}/places/${encodeURIComponent(externalId)}?fields=fsq_id,name,description,geocodes,location,tel,website,hours`,
-				{ headers: this.headers }
+				{ headers: this.authHeaders(credentials.apiKey) }
 			);
 
 			if (!resp.ok) return null;
@@ -91,12 +92,12 @@ export class FoursquareAdapter implements PlatformAdapter {
 	 */
 	async fetchReviews(
 		externalId: string,
-		_credentials: AdapterCredentials
+		credentials: AdapterCredentials
 	): Promise<AdapterReview[]> {
 		try {
 			const resp = await fetch(
 				`${FSQ_API_BASE}/places/${encodeURIComponent(externalId)}/tips?limit=50&fields=id,text,agree_count,created_at,author`,
-				{ headers: this.headers }
+				{ headers: this.authHeaders(credentials.apiKey) }
 			);
 
 			if (!resp.ok) return [];
@@ -202,7 +203,7 @@ export class FoursquareAdapter implements PlatformAdapter {
 			url.searchParams.set('limit', '5');
 			url.searchParams.set('fields', 'fsq_id,name,location');
 
-			const resp = await fetch(url.toString(), { headers: this.headers });
+			const resp = await fetch(url.toString(), { headers: this.authHeaders() });
 			if (!resp.ok) return [];
 
 			const data = await resp.json() as { results?: Record<string, unknown>[] };
