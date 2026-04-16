@@ -16,6 +16,8 @@ import type {
 	AdapterListedLocation,
 	AdapterCredentials,
 	AdapterReview,
+	AdapterMedia,
+	MediaUploadResult,
 	OAuthTokens,
 	SyncResult,
 	ReviewReplyResult
@@ -419,6 +421,52 @@ export class FacebookAdapter implements PlatformAdapter {
 		}
 
 		return results;
+	}
+
+	/**
+	 * Upload a photo to a Facebook Page via the Graph API photos endpoint.
+	 * Docs: https://developers.facebook.com/docs/graph-api/reference/photo
+	 *
+	 * Facebook accepts a URL reference (url parameter) or binary upload.
+	 * We pass the presigned MinIO URL for simplicity (no binary proxy needed).
+	 */
+	async uploadMedia(
+		externalId: string,
+		media: AdapterMedia,
+		credentials: AdapterCredentials
+	): Promise<MediaUploadResult> {
+		if (!credentials.accessToken) {
+			return { success: false, error: 'No access token available' };
+		}
+
+		try {
+			const params = new URLSearchParams({
+				url: media.sourceUrl,
+				published: 'true'
+			});
+			if (media.altText) params.set('message', media.altText);
+
+			const response = await fetch(`${GRAPH_BASE}/${externalId}/photos`, {
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${credentials.accessToken}`,
+					'Content-Type': 'application/x-www-form-urlencoded'
+				},
+				body: params.toString()
+			});
+
+			if (!response.ok) {
+				const errorText = await response.text();
+				console.error('[facebook] uploadMedia error:', errorText);
+				return { success: false, error: `Graph API error ${response.status}` };
+			}
+
+			const data = await response.json() as { id?: string };
+			return { success: true, externalId: data.id };
+		} catch (err) {
+			console.error('[facebook] uploadMedia network error:', err);
+			return { success: false, error: 'Network error uploading media' };
+		}
 	}
 
 	private fbPageToLocation(data: Record<string, unknown>): AdapterLocation {

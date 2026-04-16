@@ -1,9 +1,10 @@
 import { requireAuth } from '$lib/server/auth/guards.js';
 import { db } from '$lib/server/db.js';
-import { locations, platformListings, syncQueue, reviews } from '$lib/server/db/schema/index.js';
-import { eq, and, desc, count, avg } from 'drizzle-orm';
+import { locations, platformListings, syncQueue, reviews, media } from '$lib/server/db/schema/index.js';
+import { eq, and, desc, count, avg, asc } from 'drizzle-orm';
 import { error } from '@sveltejs/kit';
 import type { ServerLoadEvent } from '@sveltejs/kit';
+import { getPresignedUrl } from '$lib/server/minio.js';
 
 export const load = async (event: ServerLoadEvent) => {
 	const user = requireAuth(event);
@@ -17,7 +18,7 @@ export const load = async (event: ServerLoadEvent) => {
 
 	if (!location) throw error(404, 'Location not found');
 
-	const [listings, recentJobs, reviewStats, recentReviews] = await Promise.all([
+	const [listings, recentJobs, reviewStats, recentReviews, mediaItems] = await Promise.all([
 		db.select().from(platformListings).where(eq(platformListings.locationId, id)),
 		db
 			.select()
@@ -34,8 +35,26 @@ export const load = async (event: ServerLoadEvent) => {
 			.from(reviews)
 			.where(eq(reviews.locationId, id))
 			.orderBy(desc(reviews.reviewedAt))
-			.limit(10)
+			.limit(10),
+		db
+			.select()
+			.from(media)
+			.where(and(eq(media.locationId, id), eq(media.accountId, user.accountId)))
+			.orderBy(asc(media.sortOrder), asc(media.createdAt))
 	]);
+
+	// Attach presigned URLs to media items (1 hour TTL)
+	const mediaWithUrls = await Promise.all(
+		mediaItems.map(async (item) => {
+			let url: string | null = null;
+			try {
+				url = await getPresignedUrl(item.objectKey, 3600);
+			} catch {
+				// Non-fatal
+			}
+			return { ...item, url };
+		})
+	);
 
 	return {
 		location,
@@ -45,6 +64,7 @@ export const load = async (event: ServerLoadEvent) => {
 			total: Number(reviewStats[0]?.total ?? 0),
 			avgRating: reviewStats[0]?.avgRating ? Number(reviewStats[0].avgRating).toFixed(1) : null
 		},
-		recentReviews
+		recentReviews,
+		mediaItems: mediaWithUrls
 	};
 };

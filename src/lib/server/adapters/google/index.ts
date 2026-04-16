@@ -17,6 +17,8 @@ import type {
 	AdapterListedLocation,
 	AdapterCredentials,
 	AdapterReview,
+	AdapterMedia,
+	MediaUploadResult,
 	OAuthTokens,
 	SyncResult,
 	ReviewReplyResult
@@ -502,6 +504,62 @@ export class GoogleAdapter implements PlatformAdapter {
 		}
 
 		return results;
+	}
+
+	/**
+	 * Upload a photo to a GBP location via the My Business Media API.
+	 * Docs: https://developers.google.com/my-business/reference/businessinformation/rest/v1/accounts.locations.media/create
+	 *
+	 * GBP fetches the photo from a public URL; it does NOT accept binary uploads.
+	 * We pass the presigned MinIO URL as the `sourceUrl`.
+	 */
+	async uploadMedia(
+		externalId: string,
+		media: AdapterMedia,
+		credentials: AdapterCredentials
+	): Promise<MediaUploadResult> {
+		if (!credentials.accessToken) {
+			return { success: false, error: 'No access token available' };
+		}
+
+		// Map our type to GBP category
+		const categoryMap: Record<string, string> = {
+			photo: 'ADDITIONAL',
+			logo: 'LOGO',
+			cover: 'COVER'
+		};
+		const category = categoryMap[media.type] ?? 'ADDITIONAL';
+
+		try {
+			const response = await fetch(
+				`${GBP_INFO_URL}/${externalId}/media`,
+				{
+					method: 'POST',
+					headers: {
+						Authorization: `Bearer ${credentials.accessToken}`,
+						'Content-Type': 'application/json'
+					},
+					body: JSON.stringify({
+						mediaFormat: 'PHOTO',
+						locationAssociation: { category },
+						sourceUrl: media.sourceUrl,
+						description: media.altText
+					})
+				}
+			);
+
+			if (!response.ok) {
+				const errorText = await response.text();
+				console.error('[google] uploadMedia error:', errorText);
+				return { success: false, error: `GBP API error ${response.status}` };
+			}
+
+			const data = await response.json() as { name?: string };
+			return { success: true, externalId: data.name };
+		} catch (err) {
+			console.error('[google] uploadMedia network error:', err);
+			return { success: false, error: 'Network error uploading media' };
+		}
 	}
 }
 
