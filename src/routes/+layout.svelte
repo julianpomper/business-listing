@@ -10,6 +10,7 @@
 	const navItems = [
 		{ href: '/', label: 'Dashboard', icon: 'grid' },
 		{ href: '/locations', label: 'Locations', icon: 'map-pin' },
+		{ href: '/import', label: 'Import', icon: 'upload' },
 		{ href: '/settings', label: 'Settings', icon: 'settings' }
 	];
 
@@ -48,6 +49,10 @@
 							<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
 								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+							</svg>
+						{:else if item.icon === 'upload'}
+							<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
 							</svg>
 						{:else if item.icon === 'settings'}
 							<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">

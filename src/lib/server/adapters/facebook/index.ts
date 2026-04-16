@@ -13,6 +13,7 @@
 import type {
 	PlatformAdapter,
 	AdapterLocation,
+	AdapterListedLocation,
 	AdapterCredentials,
 	AdapterReview,
 	OAuthTokens,
@@ -351,6 +352,50 @@ export class FacebookAdapter implements PlatformAdapter {
 		} catch (err) {
 			return { success: false, error: String(err) };
 		}
+	}
+
+	// ─── Import / Pull ────────────────────────────────────────────────────────
+
+	/**
+	 * List all location pages managed under this Facebook account.
+	 * Uses the Graph API pages endpoint to enumerate pages with location data.
+	 */
+	async listLocations(credentials: AdapterCredentials): Promise<AdapterListedLocation[]> {
+		const { accessToken, externalAccountId } = credentials;
+		if (!accessToken) return [];
+
+		const accountId = externalAccountId ?? 'me';
+		const fields = 'id,name,about,phone,website,location';
+		const results: AdapterListedLocation[] = [];
+
+		let url: string | null =
+			`${GRAPH_BASE}/${accountId}/accounts?fields=${fields}&limit=100&access_token=${accessToken}`;
+
+		while (url) {
+			try {
+				const response: Response = await fetch(url);
+				if (!response.ok) break;
+
+				const body: Record<string, unknown> = await response.json();
+				const pages = (body.data ?? []) as Record<string, unknown>[];
+				for (const page of pages) {
+					// Only include pages that have location data
+					if (page.location) {
+						const mapped = this.fbPageToLocation(page);
+						results.push({
+							...mapped,
+							externalId: page.id as string
+						});
+					}
+				}
+				const paging = body.paging as Record<string, string> | undefined;
+				url = paging?.next ?? null;
+			} catch {
+				break;
+			}
+		}
+
+		return results;
 	}
 
 	private fbPageToLocation(data: Record<string, unknown>): AdapterLocation {
