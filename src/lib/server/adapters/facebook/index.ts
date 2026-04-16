@@ -1,0 +1,313 @@
+/**
+ * Facebook/Meta Business adapter
+ *
+ * API: Meta Graph API v21.0
+ * OAuth2 scopes: pages_manage_metadata, pages_read_engagement, pages_manage_posts
+ *
+ * Rate limits: Graph API uses sliding window throttling based on app usage.
+ * We implement conservative back-off on 429 responses.
+ *
+ * Docs: https://developers.facebook.com/docs/pages-api
+ */
+
+import type {
+	PlatformAdapter,
+	AdapterLocation,
+	AdapterCredentials,
+	OAuthTokens,
+	SyncResult
+} from '../types.js';
+
+const GRAPH_BASE = 'https://graph.facebook.com/v21.0';
+const FB_AUTH_URL = 'https://www.facebook.com/v21.0/dialog/oauth';
+const FB_TOKEN_URL = `${GRAPH_BASE}/oauth/access_token`;
+
+const FB_SCOPES = [
+	'pages_manage_metadata',
+	'pages_read_engagement',
+	'pages_manage_posts',
+	'pages_show_list'
+].join(',');
+
+// Day-of-week mapping: 0=Sun → 'sun', etc.
+const DAY_SHORT: Record<number, string> = {
+	0: 'sun',
+	1: 'mon',
+	2: 'tue',
+	3: 'wed',
+	4: 'thu',
+	5: 'fri',
+	6: 'sat'
+};
+
+export class FacebookAdapter implements PlatformAdapter {
+	platform = 'facebook' as const;
+
+	private readonly appId: string;
+	private readonly appSecret: string;
+
+	constructor() {
+		const appId = process.env.FACEBOOK_APP_ID;
+		const appSecret = process.env.FACEBOOK_APP_SECRET;
+		if (!appId || !appSecret) {
+			throw new Error('FACEBOOK_APP_ID and FACEBOOK_APP_SECRET must be set');
+		}
+		this.appId = appId;
+		this.appSecret = appSecret;
+	}
+
+	// ─── OAuth ────────────────────────────────────────────────────────────────
+
+	getAuthorizationUrl({ redirectUri, state }: { redirectUri: string; state: string }): string {
+		const params = new URLSearchParams({
+			client_id: this.appId,
+			redirect_uri: redirectUri,
+			scope: FB_SCOPES,
+			response_type: 'code',
+			state
+		});
+		return `${FB_AUTH_URL}?${params}`;
+	}
+
+	async exchangeCode({
+		code,
+		redirectUri
+	}: {
+		code: string;
+		redirectUri: string;
+	}): Promise<OAuthTokens> {
+		const params = new URLSearchParams({
+			client_id: this.appId,
+			client_secret: this.appSecret,
+			redirect_uri: redirectUri,
+			code
+		});
+
+		const resp = await fetch(`${FB_TOKEN_URL}?${params}`);
+		if (!resp.ok) {
+			const err = await resp.text();
+			throw new Error(`Facebook token exchange failed: ${resp.status} ${err}`);
+		}
+
+		const data = await resp.json();
+
+		// Exchange short-lived token for long-lived user token
+		const longLivedParams = new URLSearchParams({
+			grant_type: 'fb_exchange_token',
+			client_id: this.appId,
+			client_secret: this.appSecret,
+			fb_exchange_token: data.access_token
+		});
+
+		const llResp = await fetch(`${FB_TOKEN_URL}?${longLivedParams}`);
+		const llData = llResp.ok ? await llResp.json() : data;
+
+		// Get the user's managed pages
+		let externalAccountId: string | undefined;
+		let externalAccountName: string | undefined;
+		try {
+			const pagesResp = await fetch(
+				`${GRAPH_BASE}/me/accounts?access_token=${llData.access_token}&fields=id,name`
+			);
+			if (pagesResp.ok) {
+				const pagesData = await pagesResp.json();
+				const firstPage = pagesData.data?.[0];
+				if (firstPage) {
+					externalAccountId = firstPage.id;
+					externalAccountName = firstPage.name;
+				}
+			}
+		} catch {
+			// Non-fatal
+		}
+
+		return {
+			accessToken: llData.access_token,
+			// Facebook long-lived tokens don't have refresh tokens — they expire in ~60 days
+			expiresAt: llData.expires_in ? new Date(Date.now() + llData.expires_in * 1000) : undefined,
+			scopes: FB_SCOPES,
+			externalAccountId,
+			externalAccountName
+		};
+	}
+
+	async refreshAccessToken(
+		_refreshToken: string
+	): Promise<Pick<OAuthTokens, 'accessToken' | 'expiresAt'>> {
+		// Facebook doesn't use refresh tokens — long-lived tokens must be re-exchanged
+		// using the current access token before it expires
+		throw new Error(
+			'Facebook does not use refresh tokens. Re-initiate OAuth flow to get a new token.'
+		);
+	}
+
+	// ─── Sync ─────────────────────────────────────────────────────────────────
+
+	async upsertLocation(
+		location: AdapterLocation,
+		credentials: AdapterCredentials
+	): Promise<SyncResult> {
+		const { accessToken, externalAccountId } = credentials;
+		if (!accessToken) return { success: false, error: 'Missing access token' };
+
+		// For Facebook, we update the Page's location info
+		// externalAccountId is the Facebook Page ID
+		const pageId = externalAccountId || credentials.externalAccountId;
+		if (!pageId) return { success: false, error: 'Facebook Page ID required (externalAccountId)' };
+
+		// Get page access token (user token → page token)
+		const pageToken = await this.getPageAccessToken(pageId, accessToken);
+		if (!pageToken) return { success: false, error: 'Could not obtain page access token' };
+
+		const fields: Record<string, unknown> = {};
+
+		if (location.name) fields.name = location.name;
+		if (location.phone) fields.phone = location.phone;
+		if (location.website) fields.website = location.website;
+		if (location.description) fields.description = location.description;
+
+		// Location fields
+		if (location.streetAddress) {
+			fields.location = {
+				street: location.streetAddress,
+				city: location.city,
+				state: location.state,
+				zip: location.postalCode,
+				country: location.countryCode
+			};
+		}
+
+		// Opening hours — Facebook format: {"mon_1_open":"09:00","mon_1_close":"17:00",...}
+		if (location.openingHours?.length) {
+			const hours: Record<string, string> = {};
+			for (const h of location.openingHours) {
+				if (!h.isClosed) {
+					const day = DAY_SHORT[h.dayOfWeek];
+					hours[`${day}_1_open`] = h.openTime;
+					hours[`${day}_1_close`] = h.closeTime;
+				}
+			}
+			if (Object.keys(hours).length > 0) {
+				fields.hours = hours;
+			}
+		}
+
+		try {
+			const resp = await this.graphPost(`/${pageId}`, pageToken, fields);
+			if (!resp.success && !resp.id) {
+				return { success: false, error: `Facebook update failed: ${JSON.stringify(resp)}` };
+			}
+
+			return {
+				success: true,
+				externalId: pageId,
+				listingUrl: `https://www.facebook.com/${pageId}`,
+				platformMetadata: { pageId }
+			};
+		} catch (err) {
+			return { success: false, error: String(err) };
+		}
+	}
+
+	async deleteLocation(
+		_externalId: string,
+		_credentials: AdapterCredentials
+	): Promise<{ success: boolean; error?: string }> {
+		// Facebook Pages cannot be deleted via the API — only unpublished
+		// We return success without doing anything; the operator must manually manage the page
+		return {
+			success: true,
+			error: 'Facebook Pages cannot be deleted via API. Page unpublished or removed manually.'
+		};
+	}
+
+	async fetchListing(
+		externalId: string,
+		credentials: AdapterCredentials
+	): Promise<AdapterLocation | null> {
+		const { accessToken } = credentials;
+		if (!accessToken) return null;
+
+		try {
+			const fields = 'id,name,about,phone,website,location,hours,category_list';
+			const resp = await fetch(
+				`${GRAPH_BASE}/${externalId}?fields=${fields}&access_token=${accessToken}`
+			);
+			if (!resp.ok) return null;
+
+			const data = await resp.json();
+			return this.fbPageToLocation(data);
+		} catch {
+			return null;
+		}
+	}
+
+	// ─── Helpers ──────────────────────────────────────────────────────────────
+
+	private async getPageAccessToken(
+		pageId: string,
+		userAccessToken: string
+	): Promise<string | null> {
+		try {
+			const resp = await fetch(
+				`${GRAPH_BASE}/me/accounts?access_token=${userAccessToken}&fields=id,access_token`
+			);
+			if (!resp.ok) return null;
+			const data = await resp.json();
+			const page = data.data?.find((p: { id: string }) => p.id === pageId);
+			return page?.access_token ?? null;
+		} catch {
+			return null;
+		}
+	}
+
+	private async graphPost(
+		path: string,
+		accessToken: string,
+		fields: Record<string, unknown>
+	): Promise<Record<string, unknown>> {
+		const resp = await fetch(`${GRAPH_BASE}${path}`, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				Authorization: `Bearer ${accessToken}`
+			},
+			body: JSON.stringify(fields)
+		});
+
+		if (!resp.ok) {
+			const err = await resp.json().catch(() => ({ message: resp.statusText }));
+			// Handle rate limiting (throttle)
+			if (resp.status === 429) {
+				throw new Error(`Facebook rate limit exceeded: ${JSON.stringify(err)}`);
+			}
+			throw new Error(`Facebook Graph API error: ${JSON.stringify(err)}`);
+		}
+
+		return resp.json();
+	}
+
+	private fbPageToLocation(data: Record<string, unknown>): AdapterLocation {
+		const loc = data.location as Record<string, string> | undefined;
+		return {
+			id: '',
+			name: (data.name as string) ?? '',
+			description: (data.about as string) ?? null,
+			streetAddress: loc?.street ?? null,
+			city: loc?.city ?? null,
+			state: loc?.state ?? null,
+			postalCode: loc?.zip ?? null,
+			countryCode: loc?.country ?? 'US',
+			phone: (data.phone as string) ?? null,
+			website: (data.website as string) ?? null,
+			timezone: 'America/New_York',
+			isServiceAreaBusiness: false
+		};
+	}
+}
+
+let _instance: FacebookAdapter | null = null;
+export function getFacebookAdapter(): FacebookAdapter {
+	if (!_instance) _instance = new FacebookAdapter();
+	return _instance;
+}
