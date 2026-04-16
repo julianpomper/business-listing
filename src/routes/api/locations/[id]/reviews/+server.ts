@@ -13,7 +13,8 @@ import {
 } from '$lib/server/db/schema/index.js';
 import { eq, and, desc, count, avg } from 'drizzle-orm';
 import { requireAuth } from '$lib/server/api/auth.js';
-import { notFound, internalError, forbidden } from '$lib/server/api/errors.js';
+import { notFound, internalError, forbidden, tooManyRequests } from '$lib/server/api/errors.js';
+import { checkRateLimit } from '$lib/server/api/rateLimiter.js';
 import { getGoogleAdapter } from '$lib/server/adapters/google/index.js';
 import { getFacebookAdapter } from '$lib/server/adapters/facebook/index.js';
 import { decryptToken } from '$lib/server/crypto.js';
@@ -95,6 +96,14 @@ export async function POST(event: RequestEvent) {
 
 	if (user.role === 'viewer') throw forbidden();
 
+	// 5 review-fetch requests per 5 minutes per account+location
+	const rl = await checkRateLimit({
+		key: `reviews-fetch:${user.accountId}:${id}`,
+		limit: 5,
+		windowSecs: 300
+	});
+	if (!rl.allowed) throw tooManyRequests('Review fetch rate limit exceeded. Please wait before trying again.');
+
 	try {
 		const [location] = await db
 			.select({ id: locations.id, accountId: locations.accountId })
@@ -153,7 +162,9 @@ export async function POST(event: RequestEvent) {
 					continue; // unsupported platforms
 				}
 			} catch (err) {
-				errors.push(`${listing.platform}: ${String(err)}`);
+				// Log full error server-side; return a generic message to the caller
+				console.error(`[POST /api/locations/[id]/reviews] ${listing.platform} fetch error:`, err);
+				errors.push(`${listing.platform}: sync failed`);
 				continue;
 			}
 

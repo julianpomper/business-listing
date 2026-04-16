@@ -93,6 +93,7 @@ export async function POST(event: RequestEvent) {
 		}
 
 		// Update review status to replied and store reply text
+		// Scope by both reviewId and locationId to prevent cross-location update
 		const [updated] = await db
 			.update(reviews)
 			.set({
@@ -101,7 +102,7 @@ export async function POST(event: RequestEvent) {
 				repliedAt: new Date(),
 				updatedAt: new Date()
 			})
-			.where(eq(reviews.id, reviewId))
+			.where(and(eq(reviews.id, reviewId), eq(reviews.locationId, locationId)))
 			.returning();
 
 		return json({ data: updated });
