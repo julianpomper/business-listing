@@ -1,0 +1,56 @@
+import { z } from 'zod';
+
+// ─── Locations ────────────────────────────────────────────────────────────────
+
+export const CreateLocationSchema = z.object({
+	name: z.string().min(1).max(255),
+	description: z.string().max(5000).optional(),
+	categoryId: z.string().uuid().optional(),
+	status: z.enum(['draft', 'active', 'suspended', 'closed']).optional().default('draft'),
+	streetAddress: z.string().max(255).optional(),
+	addressLine2: z.string().max(255).optional(),
+	city: z.string().max(100).optional(),
+	state: z.string().max(100).optional(),
+	postalCode: z.string().max(20).optional(),
+	countryCode: z.string().length(2).optional().default('US'),
+	latitude: z.number().min(-90).max(90).optional(),
+	longitude: z.number().min(-180).max(180).optional(),
+	phone: z.string().max(30).optional(),
+	website: z.string().url().optional(),
+	email: z.string().email().optional(),
+	facebookUrl: z.string().url().optional(),
+	twitterUrl: z.string().url().optional(),
+	instagramUrl: z.string().url().optional(),
+	storeCode: z.string().max(100).optional(),
+	timezone: z.string().max(100).optional().default('America/New_York'),
+	isServiceAreaBusiness: z.boolean().optional().default(false),
+	serviceAreaDescription: z.string().max(2000).optional(),
+	googlePlaceId: z.string().max(255).optional()
+});
+
+export const UpdateLocationSchema = CreateLocationSchema.partial();
+
+export const ListLocationsQuerySchema = z.object({
+	page: z.coerce.number().int().min(1).optional().default(1),
+	pageSize: z.coerce.number().int().min(1).max(100).optional().default(20),
+	q: z.string().max(255).optional(),
+	status: z.enum(['draft', 'active', 'suspended', 'closed']).optional()
+});
+
+// ─── Platform Connections ─────────────────────────────────────────────────────
+
+export const CreateConnectionSchema = z.object({
+	platform: z.enum(['google', 'facebook', 'apple', 'bing', 'yelp', 'tripadvisor', 'foursquare']),
+	// For OAuth flows: the authorization code returned by the platform
+	authCode: z.string().optional(),
+	redirectUri: z.string().url().optional(),
+	// For API-key flows
+	apiKey: z.string().optional(),
+	apiSecret: z.string().optional(),
+	externalAccountId: z.string().max(255).optional()
+});
+
+export type CreateLocationInput = z.infer<typeof CreateLocationSchema>;
+export type UpdateLocationInput = z.infer<typeof UpdateLocationSchema>;
+export type ListLocationsQuery = z.infer<typeof ListLocationsQuerySchema>;
+export type CreateConnectionInput = z.infer<typeof CreateConnectionSchema>;
