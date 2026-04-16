@@ -47,8 +47,8 @@ export async function DELETE(event: RequestEvent) {
 		// Delete from MinIO (best-effort — don't fail if already gone)
 		await deleteObject(item.objectKey);
 
-		// Delete from DB
-		await db.delete(media).where(eq(media.id, mediaId));
+		// Delete from DB — include accountId for defense-in-depth
+		await db.delete(media).where(and(eq(media.id, mediaId), eq(media.accountId, user.accountId)));
 
 		return json({ data: { deleted: true } });
 	} catch (err) {
