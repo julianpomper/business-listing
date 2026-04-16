@@ -11,7 +11,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestEvent } from '@sveltejs/kit';
 import { db } from '$lib/server/db.js';
-import { users } from '$lib/server/db/schema/index.js';
+import { users, auditLogs } from '$lib/server/db/schema/index.js';
 import { eq, and } from 'drizzle-orm';
 import { requireRole } from '$lib/server/api/auth.js';
 import { parseBody } from '$lib/server/api/validate.js';
@@ -103,6 +103,20 @@ export async function POST(event: RequestEvent) {
 				isActive: users.isActive,
 				createdAt: users.createdAt
 			});
+
+		// Audit log: user invited
+		db.insert(auditLogs)
+			.values({
+				accountId: currentUser.accountId,
+				userId: currentUser.id,
+				action: 'create',
+				entityType: 'user',
+				entityId: newUser.id,
+				metadata: JSON.stringify({ invitedEmail: newUser.email, role: newUser.role }),
+				ipAddress: event.request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null,
+				userAgent: event.request.headers.get('user-agent') ?? null
+			})
+			.catch((err) => console.error('[audit] Failed to log user invite:', err));
 
 		return json({ data: newUser }, { status: 201 });
 	} catch (err) {

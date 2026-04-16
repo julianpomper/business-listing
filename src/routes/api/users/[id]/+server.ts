@@ -10,7 +10,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestEvent } from '@sveltejs/kit';
 import { db } from '$lib/server/db.js';
-import { users } from '$lib/server/db/schema/index.js';
+import { users, auditLogs } from '$lib/server/db/schema/index.js';
 import { eq, and, ne, count } from 'drizzle-orm';
 import { requireRole } from '$lib/server/api/auth.js';
 import { parseBody } from '$lib/server/api/validate.js';
@@ -105,6 +105,30 @@ export async function PATCH(event: RequestEvent) {
 			updatedAt: users.updatedAt
 		});
 
+	// Audit log: user updated (capture before/after for changed fields only)
+	const changedFields = Object.keys(updates) as Array<keyof typeof updates>;
+	if (changedFields.length > 0) {
+		const beforeSnapshot: Record<string, unknown> = {};
+		const afterSnapshot: Record<string, unknown> = {};
+		for (const field of changedFields) {
+			beforeSnapshot[field] = target[field as keyof typeof target];
+			afterSnapshot[field] = updates[field];
+		}
+		db.insert(auditLogs)
+			.values({
+				accountId: currentUser.accountId,
+				userId: currentUser.id,
+				action: 'update',
+				entityType: 'user',
+				entityId: targetId,
+				before: JSON.stringify(beforeSnapshot),
+				after: JSON.stringify(afterSnapshot),
+				ipAddress: event.request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null,
+				userAgent: event.request.headers.get('user-agent') ?? null
+			})
+			.catch((err) => console.error('[audit] Failed to log user update:', err));
+	}
+
 	return json({ data: updated });
 }
 
@@ -155,6 +179,20 @@ export async function DELETE(event: RequestEvent) {
 	await db
 		.delete(users)
 		.where(and(eq(users.id, targetId), eq(users.accountId, currentUser.accountId)));
+
+	// Audit log: user deleted
+	db.insert(auditLogs)
+		.values({
+			accountId: currentUser.accountId,
+			userId: currentUser.id,
+			action: 'delete',
+			entityType: 'user',
+			entityId: targetId,
+			before: JSON.stringify({ email: target.email, role: target.role, name: target.name }),
+			ipAddress: event.request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null,
+			userAgent: event.request.headers.get('user-agent') ?? null
+		})
+		.catch((err) => console.error('[audit] Failed to log user delete:', err));
 
 	return new Response(null, { status: 204 });
 }
