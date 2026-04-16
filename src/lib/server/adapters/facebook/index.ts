@@ -370,6 +370,24 @@ export class FacebookAdapter implements PlatformAdapter {
 		}
 	}
 
+	async updateReply(
+		reviewExternalId: string,
+		replyText: string,
+		credentials: AdapterCredentials
+	): Promise<ReviewReplyResult> {
+		// Facebook Graph API does not support editing comments; post a new reply instead
+		return this.replyToReview(reviewExternalId, replyText, credentials);
+	}
+
+	async deleteReply(
+		reviewExternalId: string,
+		credentials: AdapterCredentials
+	): Promise<ReviewReplyResult> {
+		// Facebook Graph API does not expose a comment ID from the reply endpoint,
+		// so deletion is not supported through this adapter.
+		return { success: false, error: 'Facebook does not support deleting review replies via API' };
+	}
+
 	// ─── Import / Pull ────────────────────────────────────────────────────────
 
 	/**

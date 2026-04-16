@@ -45,6 +45,7 @@ export const reviews = pgTable('reviews', {
 	// Owner reply
 	replyText: text('reply_text'),
 	repliedAt: timestamp('replied_at', { withTimezone: true }),
+	repliedByUserId: uuid('replied_by_user_id'),
 
 	isVerified: boolean('is_verified').notNull().default(false),
 

@@ -345,6 +345,68 @@ export class YelpAdapter implements PlatformAdapter {
 		}
 	}
 
+	async updateReply(
+		reviewExternalId: string,
+		replyText: string,
+		credentials: AdapterCredentials
+	): Promise<ReviewReplyResult> {
+		const { accessToken, externalAccountId } = credentials;
+		if (!accessToken) return { success: false, error: 'Missing access token' };
+		if (!externalAccountId) {
+			return { success: false, error: 'Yelp business ID required (externalAccountId)' };
+		}
+
+		try {
+			const resp = await fetch(
+				`${YELP_API_BASE}/businesses/${encodeURIComponent(externalAccountId)}/reviews/${encodeURIComponent(reviewExternalId)}/response`,
+				{
+					method: 'PUT',
+					headers: this.jsonHeaders(accessToken),
+					body: JSON.stringify({ text: replyText })
+				}
+			);
+
+			if (!resp.ok) {
+				const err = await resp.json().catch(() => ({ message: resp.statusText }));
+				return { success: false, error: `Yelp update reply failed: ${JSON.stringify(err)}` };
+			}
+
+			return { success: true };
+		} catch (err) {
+			return { success: false, error: String(err) };
+		}
+	}
+
+	async deleteReply(
+		reviewExternalId: string,
+		credentials: AdapterCredentials
+	): Promise<ReviewReplyResult> {
+		const { accessToken, externalAccountId } = credentials;
+		if (!accessToken) return { success: false, error: 'Missing access token' };
+		if (!externalAccountId) {
+			return { success: false, error: 'Yelp business ID required (externalAccountId)' };
+		}
+
+		try {
+			const resp = await fetch(
+				`${YELP_API_BASE}/businesses/${encodeURIComponent(externalAccountId)}/reviews/${encodeURIComponent(reviewExternalId)}/response`,
+				{
+					method: 'DELETE',
+					headers: { Authorization: `Bearer ${accessToken}` }
+				}
+			);
+
+			if (!resp.ok) {
+				const err = await resp.json().catch(() => ({ message: resp.statusText }));
+				return { success: false, error: `Yelp delete reply failed: ${JSON.stringify(err)}` };
+			}
+
+			return { success: true };
+		} catch (err) {
+			return { success: false, error: String(err) };
+		}
+	}
+
 	// ─── Import / Pull ────────────────────────────────────────────────────────
 
 	/**

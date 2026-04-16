@@ -1,6 +1,7 @@
 /**
- * POST /api/locations/[id]/reviews/[reviewId]/reply — reply to a review via platform API
- * PATCH /api/locations/[id]/reviews/[reviewId] — update review status (mark read, flag, archive)
+ * POST   /api/locations/[id]/reviews/[reviewId] — submit a new reply via platform API
+ * PATCH  /api/locations/[id]/reviews/[reviewId] — update reply text OR review status
+ * DELETE /api/locations/[id]/reviews/[reviewId] — delete existing reply via platform API
  */
 import { json } from '@sveltejs/kit';
 import type { RequestEvent } from '@sveltejs/kit';
@@ -19,6 +20,30 @@ const ReplySchema = z.object({ text: z.string().min(1).max(4000) });
 const StatusSchema = z.object({
 	status: z.enum(['new', 'read', 'replied', 'flagged', 'archived'])
 });
+
+/** Resolve the active platform connection and decrypt the access token. */
+async function getCredentials(accountId: string, platform: string) {
+	const [connection] = await db
+		.select()
+		.from(platformConnections)
+		.where(
+			and(
+				eq(platformConnections.accountId, accountId),
+				eq(platformConnections.platform, platform as 'google' | 'facebook' | 'yelp' | 'apple' | 'bing' | 'tripadvisor' | 'foursquare'),
+				eq(platformConnections.status, 'active')
+			)
+		)
+		.limit(1);
+
+	if (!connection) return null;
+
+	return {
+		accessToken: connection.accessTokenEncrypted
+			? await decryptToken(connection.accessTokenEncrypted)
+			: undefined,
+		externalAccountId: connection.externalAccountId
+	};
+}
 
 export async function POST(event: RequestEvent) {
 	const user = requireAuth(event);
@@ -48,58 +73,22 @@ export async function POST(event: RequestEvent) {
 			.limit(1);
 		if (!review) throw notFound('Review');
 
-		// Get platform connection
-		const [connection] = await db
-			.select()
-			.from(platformConnections)
-			.where(
-				and(
-					eq(platformConnections.accountId, user.accountId),
-					eq(platformConnections.platform, review.platform),
-					eq(platformConnections.status, 'active')
-				)
-			)
-			.limit(1);
-
-		if (!connection) {
-			throw badRequest(`No active ${review.platform} connection found`);
-		}
-
-		const credentials = {
-			accessToken: connection.accessTokenEncrypted
-				? await decryptToken(connection.accessTokenEncrypted)
-				: undefined,
-			externalAccountId: connection.externalAccountId
-		};
+		const credentials = await getCredentials(user.accountId, review.platform);
+		if (!credentials) throw badRequest(`No active ${review.platform} connection found`);
 
 		let result;
 		if (review.platform === 'google') {
-			result = await getGoogleAdapter().replyToReview(
-				review.externalId,
-				parsed.data.text,
-				credentials
-			);
+			result = await getGoogleAdapter().replyToReview(review.externalId, parsed.data.text, credentials);
 		} else if (review.platform === 'facebook') {
-			result = await getFacebookAdapter().replyToReview(
-				review.externalId,
-				parsed.data.text,
-				credentials
-			);
+			result = await getFacebookAdapter().replyToReview(review.externalId, parsed.data.text, credentials);
 		} else if (review.platform === 'yelp') {
-			result = await getYelpAdapter().replyToReview(
-				review.externalId,
-				parsed.data.text,
-				credentials
-			);
+			result = await getYelpAdapter().replyToReview(review.externalId, parsed.data.text, credentials);
 		} else {
 			throw badRequest(`Reply not supported for platform: ${review.platform}`);
 		}
 
-		if (!result.success) {
-			throw badRequest(result.error ?? 'Reply failed');
-		}
+		if (!result.success) throw badRequest(result.error ?? 'Reply failed');
 
-		// Update review status to replied and store reply text
 		// Scope by both reviewId and locationId to prevent cross-location update
 		const [updated] = await db
 			.update(reviews)
@@ -107,6 +96,7 @@ export async function POST(event: RequestEvent) {
 				status: 'replied',
 				replyText: parsed.data.text,
 				repliedAt: new Date(),
+				repliedByUserId: user.id,
 				updatedAt: new Date()
 			})
 			.where(and(eq(reviews.id, reviewId), eq(reviews.locationId, locationId)))
@@ -115,7 +105,7 @@ export async function POST(event: RequestEvent) {
 		return json({ data: updated });
 	} catch (err) {
 		if (err instanceof Response) throw err;
-		console.error('[POST /api/locations/[id]/reviews/[reviewId]/reply]', err);
+		console.error('[POST /api/locations/[id]/reviews/[reviewId]]', err);
 		throw internalError();
 	}
 }
@@ -128,8 +118,14 @@ export async function PATCH(event: RequestEvent) {
 	if (user.role === 'viewer') throw forbidden();
 
 	const body = await event.request.json().catch(() => null);
-	const parsed = StatusSchema.safeParse(body);
-	if (!parsed.success) throw badRequest('Invalid status');
+
+	// Detect whether this is a reply-text update or a status update
+	const replyParsed = ReplySchema.safeParse(body);
+	const statusParsed = StatusSchema.safeParse(body);
+
+	if (!replyParsed.success && !statusParsed.success) {
+		throw badRequest('Provide either { text } to update reply or { status } to update status');
+	}
 
 	try {
 		const [location] = await db
@@ -139,17 +135,119 @@ export async function PATCH(event: RequestEvent) {
 			.limit(1);
 		if (!location) throw notFound('Location');
 
+		if (statusParsed.success) {
+			// Status-only update — no need to fetch the review first
+			const [updated] = await db
+				.update(reviews)
+				.set({ status: statusParsed.data.status, updatedAt: new Date() })
+				.where(and(eq(reviews.id, reviewId), eq(reviews.locationId, locationId)))
+				.returning();
+
+			if (!updated) throw notFound('Review');
+			return json({ data: updated });
+		}
+
+		// Reply-text edit path — need the full review and platform credentials
+		const [review] = await db
+			.select()
+			.from(reviews)
+			.where(and(eq(reviews.id, reviewId), eq(reviews.locationId, locationId)))
+			.limit(1);
+		if (!review) throw notFound('Review');
+
+		if (!review.replyText) throw badRequest('No existing reply to edit');
+
+		const credentials = await getCredentials(user.accountId, review.platform);
+		if (!credentials) throw badRequest(`No active ${review.platform} connection found`);
+
+		let result;
+		if (review.platform === 'google') {
+			result = await getGoogleAdapter().updateReply!(review.externalId, replyParsed.data.text, credentials);
+		} else if (review.platform === 'facebook') {
+			result = await getFacebookAdapter().updateReply!(review.externalId, replyParsed.data.text, credentials);
+		} else if (review.platform === 'yelp') {
+			result = await getYelpAdapter().updateReply!(review.externalId, replyParsed.data.text, credentials);
+		} else {
+			throw badRequest(`Reply editing not supported for platform: ${review.platform}`);
+		}
+
+		if (!result.success) throw badRequest(result.error ?? 'Reply update failed');
+
 		const [updated] = await db
 			.update(reviews)
-			.set({ status: parsed.data.status, updatedAt: new Date() })
+			.set({
+				replyText: replyParsed.data.text,
+				repliedAt: new Date(),
+				repliedByUserId: user.id,
+				updatedAt: new Date()
+			})
 			.where(and(eq(reviews.id, reviewId), eq(reviews.locationId, locationId)))
 			.returning();
 
-		if (!updated) throw notFound('Review');
 		return json({ data: updated });
 	} catch (err) {
 		if (err instanceof Response) throw err;
 		console.error('[PATCH /api/locations/[id]/reviews/[reviewId]]', err);
+		throw internalError();
+	}
+}
+
+export async function DELETE(event: RequestEvent) {
+	const user = requireAuth(event);
+	const locationId = event.params.id!;
+	const reviewId = event.params.reviewId!;
+
+	if (user.role === 'viewer') throw forbidden();
+
+	try {
+		const [location] = await db
+			.select({ id: locations.id })
+			.from(locations)
+			.where(and(eq(locations.id, locationId), eq(locations.accountId, user.accountId)))
+			.limit(1);
+		if (!location) throw notFound('Location');
+
+		const [review] = await db
+			.select()
+			.from(reviews)
+			.where(and(eq(reviews.id, reviewId), eq(reviews.locationId, locationId)))
+			.limit(1);
+		if (!review) throw notFound('Review');
+
+		if (!review.replyText) throw badRequest('No reply to delete');
+
+		const credentials = await getCredentials(user.accountId, review.platform);
+		if (!credentials) throw badRequest(`No active ${review.platform} connection found`);
+
+		let result;
+		if (review.platform === 'google') {
+			result = await getGoogleAdapter().deleteReply!(review.externalId, credentials);
+		} else if (review.platform === 'facebook') {
+			result = await getFacebookAdapter().deleteReply!(review.externalId, credentials);
+		} else if (review.platform === 'yelp') {
+			result = await getYelpAdapter().deleteReply!(review.externalId, credentials);
+		} else {
+			throw badRequest(`Reply deletion not supported for platform: ${review.platform}`);
+		}
+
+		if (!result.success) throw badRequest(result.error ?? 'Reply deletion failed');
+
+		const [updated] = await db
+			.update(reviews)
+			.set({
+				replyText: null,
+				repliedAt: null,
+				repliedByUserId: null,
+				status: 'read',
+				updatedAt: new Date()
+			})
+			.where(and(eq(reviews.id, reviewId), eq(reviews.locationId, locationId)))
+			.returning();
+
+		return json({ data: updated });
+	} catch (err) {
+		if (err instanceof Response) throw err;
+		console.error('[DELETE /api/locations/[id]/reviews/[reviewId]]', err);
 		throw internalError();
 	}
 }
