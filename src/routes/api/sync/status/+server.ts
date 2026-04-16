@@ -14,6 +14,7 @@ import {
 import { eq, and, desc, inArray } from 'drizzle-orm';
 import { requireAuth } from '$lib/server/api/auth.js';
 import { internalError, forbidden } from '$lib/server/api/errors.js';
+import { checkRateLimit } from '$lib/server/api/rateLimiter.js';
 
 export async function GET(event: RequestEvent) {
 	const user = requireAuth(event);
@@ -98,7 +99,6 @@ export async function GET(event: RequestEvent) {
 					lastErrorAt: Date | null;
 					lastErrorMessage: string | null;
 					listingUrl: string | null;
-					externalId: string | null;
 					hasPendingJob: boolean;
 				}
 			> = {};
@@ -116,7 +116,6 @@ export async function GET(event: RequestEvent) {
 					lastErrorAt: listing?.lastErrorAt ?? null,
 					lastErrorMessage: listing?.lastErrorMessage ?? null,
 					listingUrl: listing?.listingUrl ?? null,
-					externalId: listing?.externalId ?? null,
 					hasPendingJob: !!activeJob
 				};
 			}
@@ -149,6 +148,21 @@ export async function POST(event: RequestEvent) {
 	const user = requireAuth(event);
 
 	if (user.role === 'viewer') throw forbidden();
+
+	const rl = await checkRateLimit({
+		key: `sync:account:${user.accountId}`,
+		limit: 3,
+		windowSecs: 300
+	});
+	if (!rl.allowed) {
+		return new Response(
+			JSON.stringify({ error: 'Too many sync requests.', retryAfter: rl.resetInSecs }),
+			{
+				status: 429,
+				headers: { 'Content-Type': 'application/json', 'Retry-After': String(rl.resetInSecs) }
+			}
+		);
+	}
 
 	try {
 		// Load all locations for the account
