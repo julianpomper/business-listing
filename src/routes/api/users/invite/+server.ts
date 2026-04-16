@@ -15,12 +15,24 @@ import { users } from '$lib/server/db/schema/index.js';
 import { eq, and } from 'drizzle-orm';
 import { requireRole } from '$lib/server/api/auth.js';
 import { parseBody } from '$lib/server/api/validate.js';
-import { badRequest, conflict, internalError } from '$lib/server/api/errors.js';
+import { badRequest, conflict, internalError, tooManyRequests } from '$lib/server/api/errors.js';
 import { InviteUserSchema } from '$lib/server/api/schemas.js';
 import { getKeycloakAdminClient } from '$lib/server/keycloak-admin.js';
+import { checkRateLimit } from '$lib/server/api/rateLimiter.js';
 
 export async function POST(event: RequestEvent) {
 	const currentUser = requireRole(event, 'owner', 'admin');
+
+	// Rate limit: max 10 invites per account per hour
+	const rl = await checkRateLimit({
+		key: `invite:${currentUser.accountId}`,
+		limit: 10,
+		windowSecs: 3600
+	});
+	if (!rl.allowed) {
+		throw tooManyRequests('Invite limit reached. Try again later.');
+	}
+
 	const body = await parseBody(event.request, InviteUserSchema);
 
 	// Check if user already exists in this account

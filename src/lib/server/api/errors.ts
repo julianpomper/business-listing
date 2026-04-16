@@ -16,3 +16,4 @@ export const badRequest = (message: string, details?: unknown) =>
 	apiError(400, message, details);
 export const conflict = (message: string) => apiError(409, message);
 export const internalError = () => apiError(500, 'Internal server error');
+export const tooManyRequests = (message = 'Too many requests') => apiError(429, message);

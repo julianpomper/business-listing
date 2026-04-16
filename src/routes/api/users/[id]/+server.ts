@@ -11,7 +11,7 @@ import { json } from '@sveltejs/kit';
 import type { RequestEvent } from '@sveltejs/kit';
 import { db } from '$lib/server/db.js';
 import { users } from '$lib/server/db/schema/index.js';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, ne, count } from 'drizzle-orm';
 import { requireRole } from '$lib/server/api/auth.js';
 import { parseBody } from '$lib/server/api/validate.js';
 import { badRequest, forbidden, notFound, internalError } from '$lib/server/api/errors.js';
@@ -131,8 +131,21 @@ export async function DELETE(event: RequestEvent) {
 
 	try {
 		if (target.keycloakId) {
-			// Disable in Keycloak rather than hard-delete to preserve audit history
-			await admin.disableUser(target.keycloakId);
+			// Only disable in Keycloak if this user belongs to no other accounts.
+			// A Keycloak user can be shared across accounts (invited by email reuse),
+			// so disabling globally would lock them out of unrelated accounts.
+			const [{ otherAccounts }] = await db
+				.select({ otherAccounts: count() })
+				.from(users)
+				.where(
+					and(
+						eq(users.keycloakId, target.keycloakId),
+						ne(users.accountId, currentUser.accountId)
+					)
+				);
+			if (Number(otherAccounts) === 0) {
+				await admin.disableUser(target.keycloakId);
+			}
 		}
 	} catch (err) {
 		console.error(`[DELETE /api/users/${targetId}] Keycloak error`, err);
