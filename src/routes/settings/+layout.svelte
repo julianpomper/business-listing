@@ -7,7 +7,8 @@
 	const settingsNav = [
 		{ href: '/settings/profile', label: 'Profile', icon: 'user' },
 		{ href: '/settings/users', label: 'Users', icon: 'users', roles: ['owner', 'admin'] },
-		{ href: '/settings/api-keys', label: 'API Keys', icon: 'key' }
+		{ href: '/settings/api-keys', label: 'API Keys', icon: 'key' },
+		{ href: '/settings/connections', label: 'Connections', icon: 'plug' }
 	];
 
 	const visibleNav = $derived(
@@ -45,6 +46,10 @@
 							{:else if item.icon === 'key'}
 								<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 									<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
+								</svg>
+							{:else if item.icon === 'plug'}
+								<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+									<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
 								</svg>
 							{/if}
 							{item.label}
