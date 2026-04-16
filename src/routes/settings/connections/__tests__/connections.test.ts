@@ -378,7 +378,7 @@ describe('actions.connectApiKey', () => {
 		const { actions } = await import('../+page.server.js');
 
 		const result = await actions.connectApiKey(
-			makeFormEvent(ownerA, { platform: 'bing', apiKey: '' })
+			makeFormEvent(ownerA, { platform: 'yelp', apiKey: '' })
 		);
 
 		expect((result as any).status).toBe(400);
@@ -390,7 +390,7 @@ describe('actions.connectApiKey', () => {
 		const longKey = 'k'.repeat(513);
 
 		const result = await actions.connectApiKey(
-			makeFormEvent(ownerA, { platform: 'bing', apiKey: longKey })
+			makeFormEvent(ownerA, { platform: 'yelp', apiKey: longKey })
 		);
 
 		expect((result as any).status).toBe(400);
@@ -409,11 +409,11 @@ describe('actions.connectApiKey', () => {
 		}));
 
 		const result = await actions.connectApiKey(
-			makeFormEvent(ownerA, { platform: 'bing', apiKey: 'my-bing-key' })
+			makeFormEvent(ownerA, { platform: 'yelp', apiKey: 'my-yelp-key' })
 		);
 
 		expect((result as any).success).toBe(true);
-		expect((result as any).connectedPlatform).toBe('bing');
+		expect((result as any).connectedPlatform).toBe('yelp');
 		// Should have called insert (for the connection, not update)
 		expect(mockUpdate).not.toHaveBeenCalled();
 	});
@@ -459,7 +459,7 @@ describe('actions.connectApiKey', () => {
 		const { actions } = await import('../+page.server.js');
 
 		await actions.connectApiKey(
-			makeFormEvent(ownerA, { platform: 'bing', apiKey: 'key-only' })
+			makeFormEvent(ownerA, { platform: 'yelp', apiKey: 'key-only' })
 		);
 
 		expect(encryptToken).toHaveBeenCalledTimes(1);
@@ -494,13 +494,11 @@ describe('actions.connectApiKey', () => {
 		expect((auditEntry as any).entityType).toBe('platform_connection');
 	});
 
-	it('BUG: audit log entityId is "new" (invalid UUID) for new connections — should be null or the inserted ID', async () => {
+	it('audit log entityId is null (not "new") for new connections', async () => {
 		/**
-		 * When no existing connection is found, the code passes:
-		 *   entityId: existing?.id ?? 'new'
-		 * The entityId column is uuid('entity_id') — PostgreSQL rejects 'new' as invalid UUID.
-		 * The .catch() silently swallows the error, leaving the audit trail broken.
-		 * Expected fix: pass null when the ID is not yet known, or generate the UUID app-side.
+		 * When no existing connection is found, entityId must be null (or a pre-generated UUID).
+		 * Previously the code passed 'new', which PostgreSQL rejects as an invalid UUID.
+		 * This test verifies the fix: existing?.id ?? null.
 		 */
 		const { actions } = await import('../+page.server.js');
 		mockSelect.mockReturnValue(makeChain([])); // no existing
@@ -514,15 +512,14 @@ describe('actions.connectApiKey', () => {
 		}));
 
 		await actions.connectApiKey(
-			makeFormEvent(ownerA, { platform: 'bing', apiKey: 'key' })
+			makeFormEvent(ownerA, { platform: 'yelp', apiKey: 'key' })
 		);
 
 		const auditEntry = auditValues.find((v: any) => v.entityType === 'platform_connection');
 		expect(auditEntry).toBeDefined();
 
-		// This assertion documents the bug: entityId should NOT be the literal string 'new'
-		// because it is a UUID column. A valid fix passes null or a pre-generated UUID.
-		expect((auditEntry as any).entityId).not.toBe('new');
+		// entityId must be null (not the literal string 'new') for new connections
+		expect((auditEntry as any).entityId).toBeNull();
 	});
 
 	it('fires audit log with action=update for existing connection', async () => {
@@ -560,10 +557,10 @@ describe('actions.connectApiKey', () => {
 		);
 	});
 
-	it('allows all four API-key platforms', async () => {
+	it('allows the three API-key platforms (yelp, tripadvisor, foursquare)', async () => {
 		const { actions } = await import('../+page.server.js');
 
-		for (const platform of ['bing', 'yelp', 'tripadvisor', 'foursquare']) {
+		for (const platform of ['yelp', 'tripadvisor', 'foursquare']) {
 			vi.clearAllMocks();
 			mockRequireAuth.mockReturnValue(ownerA);
 			mockCheckRateLimit.mockResolvedValue({ allowed: true, remaining: 9, resetInSecs: 3600 });
@@ -577,5 +574,15 @@ describe('actions.connectApiKey', () => {
 			expect((result as any).status).not.toBe(400);
 			expect((result as any).connectedPlatform).toBe(platform);
 		}
+	});
+
+	it('rejects bing as an API-key platform — bing requires OAuth', async () => {
+		const { actions } = await import('../+page.server.js');
+
+		const result = await actions.connectApiKey(
+			makeFormEvent(ownerA, { platform: 'bing', apiKey: 'some-key' })
+		);
+
+		expect((result as any).status).toBe(400);
 	});
 });
