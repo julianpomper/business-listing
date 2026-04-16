@@ -162,7 +162,7 @@ export const actions: Actions = {
 				userId: user.id,
 				action: existing ? 'update' : 'create',
 				entityType: 'platform_connection',
-				entityId: existing?.id ?? 'new',
+				entityId: existing?.id ?? null,
 				ipAddress: event.request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null,
 				userAgent: event.request.headers.get('user-agent') ?? null
 			})

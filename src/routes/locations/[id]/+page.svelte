@@ -326,7 +326,7 @@
 										</div>
 									</div>
 									<div class="flex items-center gap-1 shrink-0">
-										{#if !review.replyText && (review.platform === 'google' || review.platform === 'facebook')}
+										{#if !review.replyText && (review.platform === 'google' || review.platform === 'facebook' || review.platform === 'yelp')}
 											<button
 												onclick={() => { replyingTo = review.id; replyText = ''; }}
 												class="text-xs text-blue-600 hover:text-blue-700 px-2 py-1 rounded hover:bg-blue-50 transition-colors"

@@ -11,6 +11,7 @@ import { requireAuth } from '$lib/server/api/auth.js';
 import { notFound, internalError, forbidden, badRequest } from '$lib/server/api/errors.js';
 import { getGoogleAdapter } from '$lib/server/adapters/google/index.js';
 import { getFacebookAdapter } from '$lib/server/adapters/facebook/index.js';
+import { getYelpAdapter } from '$lib/server/adapters/yelp/index.js';
 import { decryptToken } from '$lib/server/crypto.js';
 import { z } from 'zod';
 
@@ -80,6 +81,12 @@ export async function POST(event: RequestEvent) {
 			);
 		} else if (review.platform === 'facebook') {
 			result = await getFacebookAdapter().replyToReview(
+				review.externalId,
+				parsed.data.text,
+				credentials
+			);
+		} else if (review.platform === 'yelp') {
+			result = await getYelpAdapter().replyToReview(
 				review.externalId,
 				parsed.data.text,
 				credentials

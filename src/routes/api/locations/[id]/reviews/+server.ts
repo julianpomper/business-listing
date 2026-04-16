@@ -17,6 +17,7 @@ import { notFound, internalError, forbidden, tooManyRequests } from '$lib/server
 import { checkRateLimit } from '$lib/server/api/rateLimiter.js';
 import { getGoogleAdapter } from '$lib/server/adapters/google/index.js';
 import { getFacebookAdapter } from '$lib/server/adapters/facebook/index.js';
+import { getYelpAdapter } from '$lib/server/adapters/yelp/index.js';
 import { decryptToken } from '$lib/server/crypto.js';
 import { z } from 'zod';
 
@@ -155,6 +156,11 @@ export async function POST(event: RequestEvent) {
 					);
 				} else if (listing.platform === 'facebook') {
 					adapterReviews = await getFacebookAdapter().fetchReviews(
+						listing.externalId,
+						credentials
+					);
+				} else if (listing.platform === 'yelp') {
+					adapterReviews = await getYelpAdapter().fetchReviews(
 						listing.externalId,
 						credentials
 					);

@@ -66,6 +66,8 @@ const mockGoogleFetchReviews = vi.fn();
 const mockGoogleReply = vi.fn();
 const mockFacebookFetchReviews = vi.fn();
 const mockFacebookReply = vi.fn();
+const mockYelpFetchReviews = vi.fn();
+const mockYelpReply = vi.fn();
 
 vi.mock('$lib/server/adapters/google/index.js', () => ({
 	getGoogleAdapter: () => ({
@@ -78,6 +80,13 @@ vi.mock('$lib/server/adapters/facebook/index.js', () => ({
 	getFacebookAdapter: () => ({
 		fetchReviews: mockFacebookFetchReviews,
 		replyToReview: mockFacebookReply
+	})
+}));
+
+vi.mock('$lib/server/adapters/yelp/index.js', () => ({
+	getYelpAdapter: () => ({
+		fetchReviews: mockYelpFetchReviews,
+		replyToReview: mockYelpReply
 	})
 }));
 
@@ -657,7 +666,8 @@ describe('POST /api/locations/[id]/reviews/[reviewId] (reply)', () => {
 		expect((thrown as Response).status).toBe(400);
 	});
 
-	it('returns 400 for unsupported platform reply', async () => {
+	it('returns 400 for unsupported platform reply (tripadvisor)', async () => {
+		// Yelp is now supported (EAS-68). Use tripadvisor which is read-only.
 		mockSelect
 			.mockReturnValueOnce({
 				from: () => ({ where: () => ({ limit: async () => [{ id: 'loc-1' }] }) })
@@ -665,7 +675,7 @@ describe('POST /api/locations/[id]/reviews/[reviewId] (reply)', () => {
 			.mockReturnValueOnce({
 				from: () => ({
 					where: () => ({
-						limit: async () => [{ id: 'rev-1', platform: 'yelp', externalId: 'rev-ext-1', locationId: 'loc-1' }]
+						limit: async () => [{ id: 'rev-1', platform: 'tripadvisor', externalId: 'rev-ext-1', locationId: 'loc-1' }]
 					})
 				})
 			})
@@ -673,7 +683,7 @@ describe('POST /api/locations/[id]/reviews/[reviewId] (reply)', () => {
 				from: () => ({
 					where: () => ({
 						limit: async () => [{
-							platform: 'yelp',
+							platform: 'tripadvisor',
 							status: 'active',
 							accessTokenEncrypted: 'token-enc',
 							externalAccountId: null
@@ -919,5 +929,172 @@ describe('Facebook review externalId fallback', () => {
 
 		// The adapter would produce this for a rating without open_graph_story
 		expect(expectedFallback).toBe('fb-page-789_2026-01-01T00:00:00Z');
+	});
+});
+
+// ─── Yelp reply support (EAS-68) ─────────────────────────────────────────────
+
+describe('POST /api/locations/[id]/reviews/[reviewId] — Yelp reply', () => {
+	beforeEach(() => vi.resetAllMocks());
+
+	it('calls getYelpAdapter().replyToReview for yelp platform reviews', async () => {
+		mockSelect
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [{ id: 'loc-1' }] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({
+					where: () => ({
+						limit: async () => [{
+							id: 'rev-yelp-1',
+							locationId: 'loc-1',
+							platform: 'yelp',
+							externalId: 'yelp-review-xyz',
+							status: 'new'
+						}]
+					})
+				})
+			})
+			.mockReturnValueOnce({
+				from: () => ({
+					where: () => ({
+						limit: async () => [{
+							id: 'conn-yelp',
+							platform: 'yelp',
+							accessTokenEncrypted: 'enc_yelp_token',
+							externalAccountId: 'yelp-biz-456'
+						}]
+					})
+				})
+			});
+
+		mockYelpReply.mockResolvedValue({ success: true });
+
+		mockUpdate.mockReturnValue({
+			set: () => ({
+				where: () => ({
+					returning: async () => [{
+						id: 'rev-yelp-1',
+						status: 'replied',
+						replyText: 'Thank you for your feedback!',
+						repliedAt: new Date()
+					}]
+				})
+			})
+		});
+
+		const mod = await import('../[id]/reviews/[reviewId]/+server.js');
+		const event = makeEvent({
+			user: editorUser,
+			params: { id: 'loc-1', reviewId: 'rev-yelp-1' },
+			body: { text: 'Thank you for your feedback!' }
+		});
+
+		const response = await mod.POST(event);
+		expect(response.status).toBe(200);
+		expect(mockYelpReply).toHaveBeenCalledWith(
+			'yelp-review-xyz',
+			'Thank you for your feedback!',
+			expect.objectContaining({
+				accessToken: 'decrypted_enc_yelp_token',
+				externalAccountId: 'yelp-biz-456'
+			})
+		);
+		// Google and Facebook should NOT have been called
+		expect(mockGoogleReply).not.toHaveBeenCalled();
+		expect(mockFacebookReply).not.toHaveBeenCalled();
+	});
+
+	it('returns 400 when Yelp adapter returns failure', async () => {
+		mockSelect
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [{ id: 'loc-1' }] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({
+					where: () => ({
+						limit: async () => [{
+							id: 'rev-yelp-2',
+							locationId: 'loc-1',
+							platform: 'yelp',
+							externalId: 'yelp-review-abc',
+							status: 'new'
+						}]
+					})
+				})
+			})
+			.mockReturnValueOnce({
+				from: () => ({
+					where: () => ({
+						limit: async () => [{
+							id: 'conn-yelp',
+							platform: 'yelp',
+							accessTokenEncrypted: 'enc_token',
+							externalAccountId: 'biz-id'
+						}]
+					})
+				})
+			});
+
+		mockYelpReply.mockResolvedValue({ success: false, error: 'Yelp API error: business not found' });
+
+		const mod = await import('../[id]/reviews/[reviewId]/+server.js');
+		const event = makeEvent({
+			user: editorUser,
+			params: { id: 'loc-1', reviewId: 'rev-yelp-2' },
+			body: { text: 'Great service!' }
+		});
+
+		let thrown: unknown;
+		try {
+			await mod.POST(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(400);
+	});
+
+	it('returns 400 for apple platform (not supported)', async () => {
+		mockSelect
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [{ id: 'loc-1' }] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({
+					where: () => ({
+						limit: async () => [{
+							id: 'rev-apple-1',
+							locationId: 'loc-1',
+							platform: 'apple',
+							externalId: 'apple-review-xyz',
+							status: 'new'
+						}]
+					})
+				})
+			})
+			.mockReturnValueOnce({
+				from: () => ({
+					where: () => ({
+						limit: async () => [{ id: 'conn-apple', platform: 'apple', accessTokenEncrypted: null, externalAccountId: null }]
+					})
+				})
+			});
+
+		const mod = await import('../[id]/reviews/[reviewId]/+server.js');
+		const event = makeEvent({
+			user: editorUser,
+			params: { id: 'loc-1', reviewId: 'rev-apple-1' },
+			body: { text: 'Thanks!' }
+		});
+
+		let thrown: unknown;
+		try {
+			await mod.POST(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(400);
 	});
 });
