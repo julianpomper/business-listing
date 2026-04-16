@@ -159,6 +159,25 @@ export interface PlatformAdapter {
 	): Promise<ReviewReplyResult>;
 
 	/**
+	 * Update an existing reply on the platform.
+	 * Optional — only adapters that support reply editing should implement this.
+	 */
+	updateReply?(
+		reviewExternalId: string,
+		replyText: string,
+		credentials: AdapterCredentials
+	): Promise<ReviewReplyResult>;
+
+	/**
+	 * Delete a reply from the platform.
+	 * Optional — only adapters that support reply deletion should implement this.
+	 */
+	deleteReply?(
+		reviewExternalId: string,
+		credentials: AdapterCredentials
+	): Promise<ReviewReplyResult>;
+
+	/**
 	 * List all locations available in the connected account on the platform.
 	 * Used by the import-pull feature to fetch existing listings.
 	 * Optional — adapters that don't support listing should omit this method.

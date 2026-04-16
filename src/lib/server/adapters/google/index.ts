@@ -442,6 +442,40 @@ export class GoogleAdapter implements PlatformAdapter {
 		}
 	}
 
+	async updateReply(
+		reviewExternalId: string,
+		replyText: string,
+		credentials: AdapterCredentials
+	): Promise<ReviewReplyResult> {
+		// GBP uses the same PUT endpoint for create and update
+		return this.replyToReview(reviewExternalId, replyText, credentials);
+	}
+
+	async deleteReply(
+		reviewExternalId: string,
+		credentials: AdapterCredentials
+	): Promise<ReviewReplyResult> {
+		const { accessToken } = credentials;
+		if (!accessToken) return { success: false, error: 'Missing access token' };
+
+		try {
+			const resp = await fetch(
+				`https://mybusiness.googleapis.com/v4/${reviewExternalId}/reply`,
+				{
+					method: 'DELETE',
+					headers: { Authorization: `Bearer ${accessToken}` }
+				}
+			);
+			if (!resp.ok) {
+				const err = await resp.text();
+				return { success: false, error: `GBP delete reply failed: ${resp.status} ${err}` };
+			}
+			return { success: true };
+		} catch (err) {
+			return { success: false, error: String(err) };
+		}
+	}
+
 	// ─── Import / Pull ────────────────────────────────────────────────────────
 
 	/**

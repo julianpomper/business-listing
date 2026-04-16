@@ -1,9 +1,10 @@
 /**
  * Integration tests for reviews API endpoints:
- *   GET  /api/locations/[id]/reviews
- *   POST /api/locations/[id]/reviews
- *   POST /api/locations/[id]/reviews/[reviewId]   (reply)
- *   PATCH /api/locations/[id]/reviews/[reviewId]  (status update)
+ *   GET    /api/locations/[id]/reviews
+ *   POST   /api/locations/[id]/reviews
+ *   POST   /api/locations/[id]/reviews/[reviewId]   (reply)
+ *   PATCH  /api/locations/[id]/reviews/[reviewId]  (status update or reply edit)
+ *   DELETE /api/locations/[id]/reviews/[reviewId]  (delete reply)
  *
  * DB, adapters, and crypto are fully mocked — no real Postgres or network required.
  */
@@ -64,29 +65,41 @@ vi.mock('drizzle-orm', () => ({
 
 const mockGoogleFetchReviews = vi.fn();
 const mockGoogleReply = vi.fn();
+const mockGoogleUpdateReply = vi.fn();
+const mockGoogleDeleteReply = vi.fn();
 const mockFacebookFetchReviews = vi.fn();
 const mockFacebookReply = vi.fn();
+const mockFacebookUpdateReply = vi.fn();
+const mockFacebookDeleteReply = vi.fn();
 const mockYelpFetchReviews = vi.fn();
 const mockYelpReply = vi.fn();
+const mockYelpUpdateReply = vi.fn();
+const mockYelpDeleteReply = vi.fn();
 
 vi.mock('$lib/server/adapters/google/index.js', () => ({
 	getGoogleAdapter: () => ({
 		fetchReviews: mockGoogleFetchReviews,
-		replyToReview: mockGoogleReply
+		replyToReview: mockGoogleReply,
+		updateReply: mockGoogleUpdateReply,
+		deleteReply: mockGoogleDeleteReply
 	})
 }));
 
 vi.mock('$lib/server/adapters/facebook/index.js', () => ({
 	getFacebookAdapter: () => ({
 		fetchReviews: mockFacebookFetchReviews,
-		replyToReview: mockFacebookReply
+		replyToReview: mockFacebookReply,
+		updateReply: mockFacebookUpdateReply,
+		deleteReply: mockFacebookDeleteReply
 	})
 }));
 
 vi.mock('$lib/server/adapters/yelp/index.js', () => ({
 	getYelpAdapter: () => ({
 		fetchReviews: mockYelpFetchReviews,
-		replyToReview: mockYelpReply
+		replyToReview: mockYelpReply,
+		updateReply: mockYelpUpdateReply,
+		deleteReply: mockYelpDeleteReply
 	})
 }));
 
@@ -1096,5 +1109,283 @@ describe('POST /api/locations/[id]/reviews/[reviewId] — Yelp reply', () => {
 		}
 		expect(thrown).toBeInstanceOf(Response);
 		expect((thrown as Response).status).toBe(400);
+	});
+});
+
+// ─── PATCH /api/locations/[id]/reviews/[reviewId] (reply edit) ───────────────
+
+describe('PATCH /api/locations/[id]/reviews/[reviewId] (reply edit)', () => {
+	beforeEach(() => vi.resetAllMocks());
+
+	it('updates reply text via Google adapter and persists', async () => {
+		mockGoogleUpdateReply.mockResolvedValueOnce({ success: true });
+
+		const existingReply = {
+			id: 'rev-1',
+			locationId: 'loc-1',
+			platform: 'google',
+			externalId: 'accounts/123/locations/456/reviews/789',
+			replyText: 'Old reply',
+			repliedAt: new Date(),
+			status: 'replied'
+		};
+		const updatedReview = { ...existingReply, replyText: 'Updated reply' };
+
+		mockSelect
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [{ id: 'loc-1' }] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [existingReply] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({
+					where: () => ({
+						limit: async () => [{ id: 'conn-1', platform: 'google', accessTokenEncrypted: 'enc_token', externalAccountId: 'acc/1' }]
+					})
+				})
+			});
+
+		mockUpdate.mockReturnValue({
+			set: () => ({ where: () => ({ returning: async () => [updatedReview] }) })
+		});
+
+		const mod = await import('../[id]/reviews/[reviewId]/+server.js');
+		const event = makeEvent({
+			user: editorUser,
+			params: { id: 'loc-1', reviewId: 'rev-1' },
+			body: { text: 'Updated reply' }
+		});
+
+		const response = await mod.PATCH(event);
+		expect(response.status).toBe(200);
+		const body = await response.json();
+		expect(body.data.replyText).toBe('Updated reply');
+		expect(mockGoogleUpdateReply).toHaveBeenCalledOnce();
+	});
+
+	it('returns 400 when trying to edit a review with no existing reply', async () => {
+		const reviewWithNoReply = {
+			id: 'rev-2',
+			locationId: 'loc-1',
+			platform: 'google',
+			externalId: 'accounts/123/locations/456/reviews/999',
+			replyText: null,
+			status: 'new'
+		};
+
+		mockSelect
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [{ id: 'loc-1' }] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [reviewWithNoReply] }) })
+			});
+
+		const mod = await import('../[id]/reviews/[reviewId]/+server.js');
+		const event = makeEvent({
+			user: editorUser,
+			params: { id: 'loc-1', reviewId: 'rev-2' },
+			body: { text: 'Updated reply' }
+		});
+
+		let thrown: unknown;
+		try {
+			await mod.PATCH(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(400);
+	});
+
+	it('returns 400 when adapter update fails', async () => {
+		mockGoogleUpdateReply.mockResolvedValueOnce({ success: false, error: 'GBP error' });
+
+		const existingReply = {
+			id: 'rev-1',
+			locationId: 'loc-1',
+			platform: 'google',
+			externalId: 'accounts/123/locations/456/reviews/789',
+			replyText: 'Old reply',
+			status: 'replied'
+		};
+
+		mockSelect
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [{ id: 'loc-1' }] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [existingReply] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({
+					where: () => ({
+						limit: async () => [{ id: 'conn-1', platform: 'google', accessTokenEncrypted: 'enc_token', externalAccountId: 'acc/1' }]
+					})
+				})
+			});
+
+		const mod = await import('../[id]/reviews/[reviewId]/+server.js');
+		const event = makeEvent({
+			user: editorUser,
+			params: { id: 'loc-1', reviewId: 'rev-1' },
+			body: { text: 'Updated reply' }
+		});
+
+		let thrown: unknown;
+		try {
+			await mod.PATCH(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(400);
+	});
+});
+
+// ─── DELETE /api/locations/[id]/reviews/[reviewId] (delete reply) ────────────
+
+describe('DELETE /api/locations/[id]/reviews/[reviewId]', () => {
+	beforeEach(() => vi.resetAllMocks());
+
+	it('deletes reply via Google adapter and clears DB fields', async () => {
+		mockGoogleDeleteReply.mockResolvedValueOnce({ success: true });
+
+		const reviewWithReply = {
+			id: 'rev-1',
+			locationId: 'loc-1',
+			platform: 'google',
+			externalId: 'accounts/123/locations/456/reviews/789',
+			replyText: 'Existing reply',
+			repliedAt: new Date(),
+			status: 'replied'
+		};
+		const clearedReview = { ...reviewWithReply, replyText: null, repliedAt: null, status: 'read' };
+
+		mockSelect
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [{ id: 'loc-1' }] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [reviewWithReply] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({
+					where: () => ({
+						limit: async () => [{ id: 'conn-1', platform: 'google', accessTokenEncrypted: 'enc_token', externalAccountId: 'acc/1' }]
+					})
+				})
+			});
+
+		mockUpdate.mockReturnValue({
+			set: () => ({ where: () => ({ returning: async () => [clearedReview] }) })
+		});
+
+		const mod = await import('../[id]/reviews/[reviewId]/+server.js');
+		const event = makeEvent({
+			user: editorUser,
+			params: { id: 'loc-1', reviewId: 'rev-1' }
+		});
+
+		const response = await mod.DELETE(event);
+		expect(response.status).toBe(200);
+		const body = await response.json();
+		expect(body.data.replyText).toBeNull();
+		expect(mockGoogleDeleteReply).toHaveBeenCalledOnce();
+	});
+
+	it('returns 400 when review has no reply to delete', async () => {
+		const reviewWithNoReply = {
+			id: 'rev-2',
+			locationId: 'loc-1',
+			platform: 'google',
+			externalId: 'accounts/123/locations/456/reviews/999',
+			replyText: null,
+			status: 'new'
+		};
+
+		mockSelect
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [{ id: 'loc-1' }] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [reviewWithNoReply] }) })
+			});
+
+		const mod = await import('../[id]/reviews/[reviewId]/+server.js');
+		const event = makeEvent({
+			user: editorUser,
+			params: { id: 'loc-1', reviewId: 'rev-2' }
+		});
+
+		let thrown: unknown;
+		try {
+			await mod.DELETE(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(400);
+	});
+
+	it('returns 400 when adapter deletion fails', async () => {
+		mockGoogleDeleteReply.mockResolvedValueOnce({ success: false, error: 'GBP delete failed' });
+
+		const reviewWithReply = {
+			id: 'rev-1',
+			locationId: 'loc-1',
+			platform: 'google',
+			externalId: 'accounts/123/locations/456/reviews/789',
+			replyText: 'Existing reply',
+			status: 'replied'
+		};
+
+		mockSelect
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [{ id: 'loc-1' }] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [reviewWithReply] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({
+					where: () => ({
+						limit: async () => [{ id: 'conn-1', platform: 'google', accessTokenEncrypted: 'enc_token', externalAccountId: 'acc/1' }]
+					})
+				})
+			});
+
+		const mod = await import('../[id]/reviews/[reviewId]/+server.js');
+		const event = makeEvent({
+			user: editorUser,
+			params: { id: 'loc-1', reviewId: 'rev-1' }
+		});
+
+		let thrown: unknown;
+		try {
+			await mod.DELETE(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(400);
+	});
+
+	it('returns 403 when viewer tries to delete reply', async () => {
+		const mod = await import('../[id]/reviews/[reviewId]/+server.js');
+		const event = makeEvent({
+			user: viewerUser,
+			params: { id: 'loc-1', reviewId: 'rev-1' }
+		});
+
+		let thrown: unknown;
+		try {
+			await mod.DELETE(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(403);
 	});
 });

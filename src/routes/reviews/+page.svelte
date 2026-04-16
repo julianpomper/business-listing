@@ -11,6 +11,10 @@
 	let replyingTo = $state<string | null>(null);
 	let replyText = $state('');
 	let replyLoading = $state(false);
+	let editingReply = $state<string | null>(null);
+	let editText = $state('');
+	let editLoading = $state(false);
+	let deleteLoading = $state<string | null>(null);
 
 	// Filter state (controlled by URL params)
 	let filterPlatform = $state(filters.platform ?? '');
@@ -83,6 +87,47 @@
 			}
 		} finally {
 			replyLoading = false;
+		}
+	}
+
+	async function submitEditReply(reviewId: string, locationId: string) {
+		if (!editText.trim()) return;
+		editLoading = true;
+		try {
+			const res = await fetch(`/api/locations/${locationId}/reviews/${reviewId}`, {
+				method: 'PATCH',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ text: editText.trim() })
+			});
+			if (res.ok) {
+				showToast('Reply updated', 'success');
+				editingReply = null;
+				editText = '';
+				await invalidateAll();
+			} else {
+				const body = await res.json().catch(() => ({}));
+				showToast(body.error ?? 'Failed to update reply', 'error');
+			}
+		} finally {
+			editLoading = false;
+		}
+	}
+
+	async function deleteReply(reviewId: string, locationId: string) {
+		deleteLoading = reviewId;
+		try {
+			const res = await fetch(`/api/locations/${locationId}/reviews/${reviewId}`, {
+				method: 'DELETE'
+			});
+			if (res.ok) {
+				showToast('Reply deleted', 'success');
+				await invalidateAll();
+			} else {
+				const body = await res.json().catch(() => ({}));
+				showToast(body.error ?? 'Failed to delete reply', 'error');
+			}
+		} finally {
+			deleteLoading = null;
 		}
 	}
 
@@ -250,18 +295,68 @@
 							{/if}
 
 							<!-- Existing reply -->
-							{#if review.replyText}
+							{#if review.replyText && editingReply !== review.id}
 								<div class="mt-3 pl-3 border-l-2 border-blue-200">
-									<p class="text-xs text-gray-500 font-medium mb-0.5">Your reply
-										{#if review.repliedAt}
-											· {new Date(review.repliedAt).toLocaleDateString()}
+									<div class="flex items-center justify-between gap-2">
+										<p class="text-xs text-gray-500 font-medium">Your reply
+											{#if review.repliedAt}
+												· {new Date(review.repliedAt).toLocaleDateString()}
+											{/if}
+										</p>
+										{#if REPLY_PLATFORMS.has(review.platform)}
+											<div class="flex gap-1">
+												<button
+													onclick={() => { editingReply = review.id; editText = review.replyText ?? ''; }}
+													class="text-xs text-blue-600 hover:text-blue-700 px-1.5 py-0.5 rounded hover:bg-blue-50 transition-colors"
+												>
+													Edit
+												</button>
+												<button
+													onclick={() => deleteReply(review.id, review.locationId)}
+													disabled={deleteLoading === review.id}
+													class="text-xs text-red-500 hover:text-red-600 px-1.5 py-0.5 rounded hover:bg-red-50 transition-colors disabled:opacity-50"
+												>
+													{deleteLoading === review.id ? 'Deleting…' : 'Delete'}
+												</button>
+											</div>
 										{/if}
-									</p>
-									<p class="text-sm text-gray-600">{review.replyText}</p>
+									</div>
+									<p class="text-sm text-gray-600 mt-0.5">{review.replyText}</p>
 								</div>
 							{/if}
 
-							<!-- Reply form -->
+							<!-- Edit reply form -->
+							{#if editingReply === review.id}
+								<div class="mt-3">
+									<textarea
+										bind:value={editText}
+										rows="3"
+										placeholder="Edit your reply…"
+										maxlength="4000"
+										class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+									></textarea>
+									<div class="flex items-center justify-between mt-2">
+										<div class="flex gap-2">
+											<button
+												onclick={() => submitEditReply(review.id, review.locationId)}
+												disabled={editLoading || !editText.trim()}
+												class="px-3 py-1.5 bg-blue-600 text-white text-xs font-medium rounded-lg hover:bg-blue-700 disabled:opacity-50 transition-colors"
+											>
+												{editLoading ? 'Saving…' : 'Save reply'}
+											</button>
+											<button
+												onclick={() => { editingReply = null; editText = ''; }}
+												class="px-3 py-1.5 text-xs text-gray-600 hover:text-gray-900 transition-colors"
+											>
+												Cancel
+											</button>
+										</div>
+										<span class="text-xs text-gray-400">{editText.length}/4000</span>
+									</div>
+								</div>
+							{/if}
+
+							<!-- New reply form -->
 							{#if replyingTo === review.id}
 								<div class="mt-3">
 									<textarea
