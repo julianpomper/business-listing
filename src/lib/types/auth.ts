@@ -76,6 +76,8 @@ export interface SessionData {
 	accessToken: string;
 	/** Keycloak refresh token (opaque) */
 	refreshToken: string;
+	/** Keycloak id_token — used as id_token_hint in OIDC end-session logout */
+	idToken?: string;
 	/** Unix epoch ms when the access token expires */
 	accessTokenExpiresAt: number;
 	/** Unix epoch ms when the refresh token expires */

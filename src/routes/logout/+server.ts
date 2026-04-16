@@ -9,15 +9,19 @@
 
 import { redirect } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { clearSessionCookie, buildLogoutUrl } from '$lib/server/auth/index.js';
+import { clearSessionCookie, getSessionCookie, buildLogoutUrl } from '$lib/server/auth/index.js';
 
 export const GET: RequestHandler = async ({ url, cookies }) => {
-	// Clear the local session cookie first
+	// Read id_token before clearing the session (used as id_token_hint for proper OIDC logout)
+	const session = getSessionCookie(cookies);
+	const idToken = session?.idToken;
+
+	// Clear the local session cookie
 	clearSessionCookie(cookies);
 
-	// Build the Keycloak end-session URL (no id_token_hint — we don't store the id_token separately)
+	// Build the Keycloak end-session URL with id_token_hint for reliable SSO termination
 	const postLogoutUri = new URL('/', url.origin).toString();
-	const logoutUrl = buildLogoutUrl(undefined, postLogoutUri);
+	const logoutUrl = buildLogoutUrl(idToken, postLogoutUri);
 
 	throw redirect(302, logoutUrl.toString());
 };
