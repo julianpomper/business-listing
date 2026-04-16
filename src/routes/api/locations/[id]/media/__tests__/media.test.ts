@@ -65,8 +65,10 @@ vi.mock('$lib/server/api/auth.js', () => ({
 	requireAuth: (event: RequestEvent) => (event as unknown as { locals: { user: AuthUser } }).locals.user
 }));
 
+const mockCheckRateLimit = vi.fn().mockResolvedValue({ allowed: true, remaining: 10, resetInSecs: 3600 });
+
 vi.mock('$lib/server/api/rateLimiter.js', () => ({
-	checkRateLimit: vi.fn().mockResolvedValue({ allowed: true, remaining: 10, resetInSecs: 3600 })
+	checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args)
 }));
 
 // ─── drizzle-orm stubs ────────────────────────────────────────────────────────
@@ -374,5 +376,93 @@ describe('DELETE /api/locations/[id]/media/[mediaId]', () => {
 		}
 		expect(thrown).toBeInstanceOf(Response);
 		expect((thrown as Response).status).toBe(403);
+	});
+
+	it('DELETE WHERE clause includes accountId guard (defense-in-depth)', async () => {
+		// This test verifies that the DB delete call includes accountId so that
+		// a TOCTOU window cannot delete a different account's media.
+		// BUG: currently the delete only uses eq(media.id, mediaId) — missing accountId.
+		const fakeItem = { id: 'm-1', objectKey: 'accounts/acct-1/locations/loc-1/abc.jpg' };
+
+		mockSelect
+			.mockReturnValueOnce(locationChain(true))
+			.mockReturnValueOnce(selectWithLimit([fakeItem]));
+
+		let capturedWhere: unknown;
+		mockDelete.mockReturnValueOnce({
+			where: (clause: unknown) => {
+				capturedWhere = clause;
+				return Promise.resolve([]);
+			}
+		});
+		mockDeleteObject.mockResolvedValue(undefined);
+
+		const { DELETE } = await import('../[mediaId]/+server.js');
+		const event = makeEvent({ id: 'loc-1', mediaId: 'm-1' });
+		await DELETE(event);
+
+		// The WHERE clause must be a compound AND that includes the accountId
+		// If it is a plain eq (single condition), the accountId guard is absent.
+		const whereObj = capturedWhere as { type?: string; args?: unknown[] };
+		expect(whereObj.type).toBe('and');
+		const args = whereObj.args ?? [];
+		const hasAccountIdGuard = args.some((a) => {
+			const arg = a as { type?: string; b?: unknown };
+			return arg.type === 'eq' && arg.b === 'acct-1';
+		});
+		expect(hasAccountIdGuard).toBe(true);
+	});
+});
+
+describe('POST /api/locations/[id]/media — edge cases', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockCheckRateLimit.mockResolvedValue({ allowed: true, remaining: 10, resetInSecs: 3600 });
+	});
+
+	it('returns 429 when rate limit is exceeded', async () => {
+		mockCheckRateLimit.mockResolvedValue({ allowed: false, remaining: 0, resetInSecs: 3599 });
+
+		const { POST } = await import('../+server.js');
+		const event = makeEvent({ id: 'loc-1' }, adminUser, {
+			formData: vi.fn().mockResolvedValue(new FormData())
+		});
+
+		let thrown: unknown;
+		try {
+			await POST(event);
+		} catch (e) {
+			thrown = e;
+		}
+
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(429);
+	});
+
+	it('returns 400 when file exceeds 10 MB limit', async () => {
+		mockSelect.mockReturnValueOnce(locationChain(true));
+
+		// Create a fake file reporting size > 10 MB (File.size is read-only from metadata)
+		const TEN_MB = 10 * 1024 * 1024;
+		const oversizedFile = new File([new Uint8Array(1)], 'big.jpg', { type: 'image/jpeg' });
+		Object.defineProperty(oversizedFile, 'size', { value: TEN_MB + 1, configurable: true });
+
+		const formData = new FormData();
+		formData.append('file', oversizedFile);
+
+		const { POST } = await import('../+server.js');
+		const event = makeEvent({ id: 'loc-1' }, adminUser, {
+			formData: vi.fn().mockResolvedValue(formData)
+		});
+
+		let thrown: unknown;
+		try {
+			await POST(event);
+		} catch (e) {
+			thrown = e;
+		}
+
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(400);
 	});
 });
