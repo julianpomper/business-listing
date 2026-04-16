@@ -7,7 +7,7 @@ import { db } from '$lib/server/db.js';
 import { platformConnections } from '$lib/server/db/schema/index.js';
 import { and, eq } from 'drizzle-orm';
 import { getFacebookAdapter } from '$lib/server/adapters/facebook/index.js';
-import { encryptToken } from '$lib/server/crypto.js';
+import { encryptToken, verifyOAuthState } from '$lib/server/crypto.js';
 
 export async function GET(event: RequestEvent) {
 	const { searchParams } = event.url;
@@ -19,14 +19,12 @@ export async function GET(event: RequestEvent) {
 		redirect(302, '/settings/connections?error=oauth_denied');
 	}
 
-	let accountId: string;
-	try {
-		const decoded = JSON.parse(Buffer.from(state, 'base64url').toString());
-		accountId = decoded.accountId;
-		if (!accountId) throw new Error('Missing accountId');
-	} catch {
+	// Verify HMAC-signed state (prevents CSRF / forged accountId)
+	const statePayload = verifyOAuthState(state);
+	if (!statePayload || typeof statePayload.accountId !== 'string' || !statePayload.accountId) {
 		redirect(302, '/settings/connections?error=invalid_state');
 	}
+	const accountId = statePayload.accountId as string;
 
 	const adapter = getFacebookAdapter();
 	const redirectUri = `${event.url.origin}/api/connect/facebook/callback`;

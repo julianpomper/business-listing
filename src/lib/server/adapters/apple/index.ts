@@ -19,6 +19,7 @@
  */
 
 import { createSign } from 'node:crypto';
+import { createRemoteJWKSet, jwtVerify } from 'jose';
 import type {
 	PlatformAdapter,
 	AdapterLocation,
@@ -39,8 +40,32 @@ const ABC_API_BASE = 'https://businessconnect.apple.com/api/v1';
 /** OAuth scopes for Sign in with Apple + business management */
 const APPLE_SCOPE = 'openid name';
 
-/** JWT lifetime for client assertion (max allowed by Apple: 6 months in seconds) */
-const CLIENT_JWT_LIFETIME_S = 15552000;
+/** JWT lifetime for client assertion. 15 minutes is sufficient and limits exposure window. */
+const CLIENT_JWT_LIFETIME_S = 900;
+
+// ─── Apple JWKS (cached module-level) ────────────────────────────────────────
+
+const APPLE_JWKS_URL = new URL('https://appleid.apple.com/auth/keys');
+const _appleJwks = createRemoteJWKSet(APPLE_JWKS_URL);
+
+/**
+ * Verify an Apple id_token via Apple's public JWKS and return the `sub` claim.
+ *
+ * Returns the `sub` string on success, or null if verification fails.
+ * Must not throw — callers treat null as "unable to identify user".
+ */
+async function verifyAppleIdToken(idToken: string, clientId: string): Promise<string | null> {
+	try {
+		const { payload } = await jwtVerify(idToken, _appleJwks, {
+			issuer: 'https://appleid.apple.com',
+			audience: clientId,
+			algorithms: ['RS256']
+		});
+		return typeof payload.sub === 'string' ? payload.sub : null;
+	} catch {
+		return null;
+	}
+}
 
 // ─── JWT helper ───────────────────────────────────────────────────────────────
 
@@ -182,20 +207,17 @@ export class AppleAdapter implements PlatformAdapter {
 
 		const data = await resp.json();
 
-		// Decode the id_token payload to extract user sub as the account ID
+		// Verify the id_token via Apple's JWKS before trusting the sub claim.
+		// Trusting an unverified JWT payload would allow a MITM to inject arbitrary sub values.
 		let externalAccountId: string | undefined;
-		let externalAccountName: string | undefined;
-		try {
-			const idToken = data.id_token as string | undefined;
-			if (idToken) {
-				const parts = idToken.split('.');
-				if (parts.length === 3) {
-					const idPayload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-					externalAccountId = idPayload.sub as string | undefined;
-				}
+		const idToken = data.id_token as string | undefined;
+		if (idToken) {
+			const sub = await verifyAppleIdToken(idToken, this.clientId);
+			if (sub) {
+				externalAccountId = sub;
 			}
-		} catch {
-			// Non-fatal: continue without account info
+			// If verification fails we proceed without externalAccountId rather than
+			// trusting an unverified payload.
 		}
 
 		return {
@@ -205,8 +227,8 @@ export class AppleAdapter implements PlatformAdapter {
 				? new Date(Date.now() + (data.expires_in as number) * 1000)
 				: undefined,
 			scopes: APPLE_SCOPE,
-			externalAccountId,
-			externalAccountName
+			externalAccountId
+			// externalAccountName: Apple's id_token does not include a display name claim
 		};
 	}
 

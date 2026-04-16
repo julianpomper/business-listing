@@ -16,7 +16,7 @@ import { db } from '$lib/server/db.js';
 import { platformConnections } from '$lib/server/db/schema/index.js';
 import { and, eq } from 'drizzle-orm';
 import { getAppleAdapter } from '$lib/server/adapters/apple/index.js';
-import { encryptToken } from '$lib/server/crypto.js';
+import { encryptToken, verifyOAuthState } from '$lib/server/crypto.js';
 
 /**
  * Apple sends the OAuth callback as a form POST (application/x-www-form-urlencoded).
@@ -33,16 +33,12 @@ export async function POST(event: RequestEvent) {
 		redirect(302, '/settings/connections?error=oauth_denied');
 	}
 
-	// Decode state
-	let accountId: string;
-	try {
-		const decoded = JSON.parse(Buffer.from(state!, 'base64url').toString());
-		// TODO (EAS-7): verify signed JWT state instead of trusting plain base64
-		accountId = decoded.accountId;
-		if (!accountId) throw new Error('Missing accountId');
-	} catch {
+	// Verify HMAC-signed state (prevents CSRF / forged accountId)
+	const statePayload = verifyOAuthState(state);
+	if (!statePayload || typeof statePayload.accountId !== 'string' || !statePayload.accountId) {
 		redirect(302, '/settings/connections?error=invalid_state');
 	}
+	const accountId = statePayload.accountId as string;
 
 	const adapter = getAppleAdapter();
 	const redirectUri = `${event.url.origin}/api/connect/apple/callback`;
@@ -67,7 +63,7 @@ export async function POST(event: RequestEvent) {
 		.from(platformConnections)
 		.where(
 			and(
-				eq(platformConnections.accountId, accountId!),
+				eq(platformConnections.accountId, accountId),
 				eq(platformConnections.platform, 'apple')
 			)
 		)
@@ -88,7 +84,7 @@ export async function POST(event: RequestEvent) {
 			.where(eq(platformConnections.id, existing[0].id));
 	} else {
 		await db.insert(platformConnections).values({
-			accountId: accountId!,
+			accountId: accountId,
 			platform: 'apple',
 			status: 'active',
 			accessTokenEncrypted,

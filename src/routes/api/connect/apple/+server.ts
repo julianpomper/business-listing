@@ -8,6 +8,7 @@ import { redirect } from '@sveltejs/kit';
 import type { RequestEvent } from '@sveltejs/kit';
 import { requireAuth } from '$lib/server/api/auth.js';
 import { getAppleAdapter } from '$lib/server/adapters/apple/index.js';
+import { signOAuthState } from '$lib/server/crypto.js';
 
 export async function GET(event: RequestEvent) {
 	const user = requireAuth(event);
@@ -16,9 +17,9 @@ export async function GET(event: RequestEvent) {
 
 	const redirectUri = `${event.url.origin}/api/connect/apple/callback`;
 
-	// State encodes the user's account ID for the callback to look up.
-	// TODO (EAS-7): replace with signed JWT to prevent CSRF.
-	const state = Buffer.from(JSON.stringify({ accountId: user.accountId })).toString('base64url');
+	// State is HMAC-SHA256 signed with SESSION_SECRET to prevent CSRF.
+	// Any attacker-forged accountId will fail signature verification on callback.
+	const state = signOAuthState({ accountId: user.accountId });
 
 	const authUrl = adapter.getAuthorizationUrl({ redirectUri, state });
 
