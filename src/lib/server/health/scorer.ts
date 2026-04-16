@@ -200,7 +200,17 @@ export function calculateLocationHealth(
 	const grade: LocationHealthScore['grade'] =
 		score >= 85 ? 'excellent' : score >= 65 ? 'good' : score >= 40 ? 'fair' : 'poor';
 
-	return { score, maxScore, grade, fields, missingRequired: [], missingRecommended: [] };
+	const OVERALL_REQUIRED: FieldKey[] = ['name', 'address', 'category'];
+	const OVERALL_RECOMMENDED: FieldKey[] = ['phone', 'website', 'hours', 'description', 'photos'];
+
+	const missingRequired = OVERALL_REQUIRED.filter(
+		(k) => !fields.find((f) => f.key === k)?.present
+	);
+	const missingRecommended = OVERALL_RECOMMENDED.filter(
+		(k) => !fields.find((f) => f.key === k)?.present
+	);
+
+	return { score, maxScore, grade, fields, missingRequired, missingRecommended };
 }
 
 export function calculatePlatformHealth(
