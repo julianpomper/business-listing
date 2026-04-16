@@ -17,6 +17,23 @@ vi.mock('$lib/server/setup.js', () => ({
 	isSetupComplete: mockIsSetupComplete
 }));
 
+// ── DB mock (needed because hooks.server.ts imports db for API key path) ──
+vi.mock('$lib/server/db.js', () => ({
+	db: {
+		query: {
+			apiKeys: { findFirst: vi.fn().mockResolvedValue(null) },
+			users: { findFirst: vi.fn().mockResolvedValue(null) }
+		},
+		update: vi.fn(() => ({ set: vi.fn(() => ({ where: vi.fn() })) }))
+	}
+}));
+
+// ── api-keys module mock (no listify_ keys in these Keycloak-path tests) ──
+vi.mock('$lib/server/api-keys.js', () => ({
+	isApiKeyFormat: vi.fn().mockReturnValue(false),
+	hashApiKey: vi.fn().mockReturnValue('deadbeef'.repeat(8))
+}));
+
 // ── Auth module mock ───────────────────────────────────────────────────────
 // Define error classes inline so vi.mock hoisting can close over them.
 // The instances thrown in tests are created from the same factories below.
@@ -72,7 +89,8 @@ function makeEvent() {
 			getAll: () => [...cookieStore.entries()].map(([name, value]) => ({ name, value })),
 			serialize: () => ''
 		},
-		url: new URL('http://localhost/')
+		url: new URL('http://localhost/'),
+		request: { headers: new Headers() }
 	};
 }
 
