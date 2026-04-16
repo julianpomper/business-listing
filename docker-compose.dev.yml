@@ -1,6 +1,14 @@
 version: '3.9'
 
-# Development overrides — use with: docker-compose -f docker-compose.yml -f docker-compose.dev.yml up
+# Development overrides — extends docker-compose.yml for local dev
+# Usage: docker-compose -f docker-compose.yml -f docker-compose.dev.yml up
+#
+# Changes vs production:
+#  - App uses dev server with hot-reload (bind-mounted source)
+#  - All service ports exposed to host for direct tooling access
+#  - Keycloak in start-dev mode (already set in base, kept as-is)
+#  - No restart policies (fail fast in dev)
+
 services:
   app:
     build:
@@ -10,13 +18,46 @@ services:
       - .:/app
       - /app/node_modules
     environment:
-      - NODE_ENV=development
+      NODE_ENV: development
+      DATABASE_URL: ${DATABASE_URL:-postgresql://listflow:changeme@db:5432/listflow}
+      VALKEY_URL: ${VALKEY_URL:-redis://valkey:6379}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-localhost}
+      MINIO_PORT: ${MINIO_PORT:-9000}
+      MINIO_USE_SSL: 'false'
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-listflow}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-changeme123}
+      MINIO_BUCKET_MEDIA: ${MINIO_BUCKET_MEDIA:-listflow-media}
+      KEYCLOAK_URL: ${KEYCLOAK_URL:-http://localhost:8080}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-listflow}
+      KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-listflow-app}
+      KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET:-changeme}
     ports:
       - '5173:5173'
-    depends_on:
-      db:
-        condition: service_healthy
+    restart: 'no'
 
   db:
+    # Expose Postgres on host for direct psql / DB GUI access
     ports:
-      - '5432:5432'
+      - '${POSTGRES_PORT:-5432}:5432'
+    restart: 'no'
+
+  valkey:
+    # Expose Valkey on host for direct redis-cli / debugging
+    ports:
+      - '${VALKEY_PORT:-6379}:6379'
+    restart: 'no'
+
+  minio:
+    ports:
+      - '${MINIO_PORT:-9000}:9000'
+      # MinIO web console — open http://localhost:9001 to manage buckets
+      - '${MINIO_CONSOLE_PORT:-9001}:9001'
+    restart: 'no'
+
+  keycloak:
+    ports:
+      - '${KEYCLOAK_PORT:-8080}:8080'
+    restart: 'no'
+    # Longer start period in dev since start-dev is slower
+    healthcheck:
+      start_period: 120s
