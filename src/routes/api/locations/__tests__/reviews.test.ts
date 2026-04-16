@@ -1242,6 +1242,121 @@ describe('PATCH /api/locations/[id]/reviews/[reviewId] (reply edit)', () => {
 		expect(thrown).toBeInstanceOf(Response);
 		expect((thrown as Response).status).toBe(400);
 	});
+
+	it('updates reply text via Yelp adapter and persists', async () => {
+		mockYelpUpdateReply.mockResolvedValueOnce({ success: true });
+
+		const existingReply = {
+			id: 'rev-yelp-1',
+			locationId: 'loc-1',
+			platform: 'yelp',
+			externalId: 'yelp-review-xyz',
+			replyText: 'Old yelp reply',
+			repliedAt: new Date(),
+			status: 'replied'
+		};
+		const updatedReview = { ...existingReply, replyText: 'Updated yelp reply' };
+
+		mockSelect
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [{ id: 'loc-1' }] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [existingReply] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({
+					where: () => ({
+						limit: async () => [{ id: 'conn-yelp', platform: 'yelp', accessTokenEncrypted: 'enc_yelp', externalAccountId: 'biz-456' }]
+					})
+				})
+			});
+
+		mockUpdate.mockReturnValue({
+			set: () => ({ where: () => ({ returning: async () => [updatedReview] }) })
+		});
+
+		const mod = await import('../[id]/reviews/[reviewId]/+server.js');
+		const event = makeEvent({
+			user: editorUser,
+			params: { id: 'loc-1', reviewId: 'rev-yelp-1' },
+			body: { text: 'Updated yelp reply' }
+		});
+
+		const response = await mod.PATCH(event);
+		expect(response.status).toBe(200);
+		const body = await response.json();
+		expect(body.data.replyText).toBe('Updated yelp reply');
+		expect(mockYelpUpdateReply).toHaveBeenCalledOnce();
+		expect(mockGoogleUpdateReply).not.toHaveBeenCalled();
+	});
+
+	it('updates reply text via Facebook adapter (posts new reply as workaround)', async () => {
+		mockFacebookUpdateReply.mockResolvedValueOnce({ success: true });
+
+		const existingReply = {
+			id: 'rev-fb-1',
+			locationId: 'loc-1',
+			platform: 'facebook',
+			externalId: 'fb-review-abc',
+			replyText: 'Old fb reply',
+			repliedAt: new Date(),
+			status: 'replied'
+		};
+		const updatedReview = { ...existingReply, replyText: 'Updated fb reply' };
+
+		mockSelect
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [{ id: 'loc-1' }] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [existingReply] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({
+					where: () => ({
+						limit: async () => [{ id: 'conn-fb', platform: 'facebook', accessTokenEncrypted: 'enc_fb', externalAccountId: 'page-123' }]
+					})
+				})
+			});
+
+		mockUpdate.mockReturnValue({
+			set: () => ({ where: () => ({ returning: async () => [updatedReview] }) })
+		});
+
+		const mod = await import('../[id]/reviews/[reviewId]/+server.js');
+		const event = makeEvent({
+			user: editorUser,
+			params: { id: 'loc-1', reviewId: 'rev-fb-1' },
+			body: { text: 'Updated fb reply' }
+		});
+
+		const response = await mod.PATCH(event);
+		expect(response.status).toBe(200);
+		expect(mockFacebookUpdateReply).toHaveBeenCalledOnce();
+	});
+
+	it('returns 404 when location belongs to another account (cross-account isolation)', async () => {
+		mockSelect.mockReturnValue({
+			from: () => ({ where: () => ({ limit: async () => [] }) })
+		});
+
+		const mod = await import('../[id]/reviews/[reviewId]/+server.js');
+		const event = makeEvent({
+			user: otherAccountUser,
+			params: { id: 'loc-acc1', reviewId: 'rev-1' },
+			body: { text: 'Hijacked edit' }
+		});
+
+		let thrown: unknown;
+		try {
+			await mod.PATCH(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(404);
+	});
 });
 
 // ─── DELETE /api/locations/[id]/reviews/[reviewId] (delete reply) ────────────
@@ -1387,5 +1502,121 @@ describe('DELETE /api/locations/[id]/reviews/[reviewId]', () => {
 		}
 		expect(thrown).toBeInstanceOf(Response);
 		expect((thrown as Response).status).toBe(403);
+	});
+
+	it('returns 404 when location belongs to another account (cross-account isolation)', async () => {
+		mockSelect.mockReturnValue({
+			from: () => ({ where: () => ({ limit: async () => [] }) })
+		});
+
+		const mod = await import('../[id]/reviews/[reviewId]/+server.js');
+		const event = makeEvent({
+			user: otherAccountUser,
+			params: { id: 'loc-acc1', reviewId: 'rev-1' }
+		});
+
+		let thrown: unknown;
+		try {
+			await mod.DELETE(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(404);
+	});
+
+	it('deletes reply via Yelp adapter and clears DB fields', async () => {
+		mockYelpDeleteReply.mockResolvedValueOnce({ success: true });
+
+		const reviewWithReply = {
+			id: 'rev-yelp-1',
+			locationId: 'loc-1',
+			platform: 'yelp',
+			externalId: 'yelp-review-xyz',
+			replyText: 'Yelp reply',
+			repliedAt: new Date(),
+			status: 'replied'
+		};
+		const clearedReview = { ...reviewWithReply, replyText: null, repliedAt: null, status: 'read' };
+
+		mockSelect
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [{ id: 'loc-1' }] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [reviewWithReply] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({
+					where: () => ({
+						limit: async () => [{ id: 'conn-yelp', platform: 'yelp', accessTokenEncrypted: 'enc_yelp', externalAccountId: 'biz-456' }]
+					})
+				})
+			});
+
+		mockUpdate.mockReturnValue({
+			set: () => ({ where: () => ({ returning: async () => [clearedReview] }) })
+		});
+
+		const mod = await import('../[id]/reviews/[reviewId]/+server.js');
+		const event = makeEvent({
+			user: editorUser,
+			params: { id: 'loc-1', reviewId: 'rev-yelp-1' }
+		});
+
+		const response = await mod.DELETE(event);
+		expect(response.status).toBe(200);
+		const body = await response.json();
+		expect(body.data.replyText).toBeNull();
+		expect(mockYelpDeleteReply).toHaveBeenCalledOnce();
+		expect(mockGoogleDeleteReply).not.toHaveBeenCalled();
+	});
+
+	it('returns 400 when Facebook delete is attempted (unsupported by Facebook API)', async () => {
+		mockFacebookDeleteReply.mockResolvedValueOnce({
+			success: false,
+			error: 'Facebook does not support deleting review replies via API'
+		});
+
+		const reviewWithReply = {
+			id: 'rev-fb-1',
+			locationId: 'loc-1',
+			platform: 'facebook',
+			externalId: 'fb-review-abc',
+			replyText: 'FB reply to delete',
+			repliedAt: new Date(),
+			status: 'replied'
+		};
+
+		mockSelect
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [{ id: 'loc-1' }] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({ where: () => ({ limit: async () => [reviewWithReply] }) })
+			})
+			.mockReturnValueOnce({
+				from: () => ({
+					where: () => ({
+						limit: async () => [{ id: 'conn-fb', platform: 'facebook', accessTokenEncrypted: 'enc_fb', externalAccountId: 'page-123' }]
+					})
+				})
+			});
+
+		const mod = await import('../[id]/reviews/[reviewId]/+server.js');
+		const event = makeEvent({
+			user: editorUser,
+			params: { id: 'loc-1', reviewId: 'rev-fb-1' }
+		});
+
+		let thrown: unknown;
+		try {
+			await mod.DELETE(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(400);
+		expect(mockFacebookDeleteReply).toHaveBeenCalledOnce();
 	});
 });
