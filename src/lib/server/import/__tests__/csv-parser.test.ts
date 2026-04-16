@@ -1,5 +1,18 @@
 import { describe, it, expect } from 'vitest';
-import { parseCsv } from '../csv-parser.js';
+import { parseCsv, sanitizeCsvCell } from '../csv-parser.js';
+
+describe('sanitizeCsvCell', () => {
+	it.each(['=', '+', '-', '@', '\t', '\r'])('prefixes formula trigger char %s with single quote', (ch) => {
+		const val = `${ch}FORMULA`;
+		expect(sanitizeCsvCell(val)).toBe(`'${val}`);
+	});
+
+	it('leaves safe values unchanged', () => {
+		expect(sanitizeCsvCell('Normal text')).toBe('Normal text');
+		expect(sanitizeCsvCell('123 Main St')).toBe('123 Main St');
+		expect(sanitizeCsvCell('')).toBe('');
+	});
+});
 
 describe('parseCsv', () => {
 	it('parses a minimal CSV with name only', () => {
@@ -115,6 +128,23 @@ describe('parseCsv', () => {
 		expect(result.rows[0].rowNumber).toBe(2);
 		expect(result.rows[1].rowNumber).toBe(3);
 		expect(result.rows[2].rowNumber).toBe(4);
+	});
+
+	it('sanitizes formula injection prefixes in cell values', () => {
+		const csv = `name,city\n=CMD|'/C calc'!A0,Boston\n+evil,LA\n@SUM(1+1),Chicago\n-1+2,Denver`;
+		const result = parseCsv(csv);
+		// All four rows should have sanitized names
+		expect(result.rows[0].data.name).toBe("'=CMD|'/C calc'!A0");
+		expect(result.rows[1].data.name).toBe("'+evil");
+		expect(result.rows[2].data.name).toBe("'@SUM(1+1)");
+		expect(result.rows[3].data.name).toBe("'-1+2");
+	});
+
+	it('does not sanitize normal cell values', () => {
+		const csv = `name\nNormal Business\n123 Main St Bakery`;
+		const result = parseCsv(csv);
+		expect(result.rows[0].data.name).toBe('Normal Business');
+		expect(result.rows[1].data.name).toBe('123 Main St Bakery');
 	});
 
 	it('handles large CSV with 500 rows', () => {
