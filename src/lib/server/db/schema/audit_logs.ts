@@ -20,7 +20,7 @@ export const auditLogs = pgTable('audit_logs', {
 	id: uuid('id').primaryKey().defaultRandom(),
 	accountId: uuid('account_id')
 		.notNull()
-		.references(() => accounts.id, { onDelete: 'cascade' }),
+		.references(() => accounts.id, { onDelete: 'restrict' }),
 	userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
 
 	action: auditActionEnum('action').notNull(),
