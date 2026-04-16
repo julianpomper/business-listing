@@ -106,7 +106,7 @@ export const load = async (event: ServerLoadEvent) => {
 				lastSyncedAt: listing?.lastSyncedAt ?? null,
 				lastErrorAt: listing?.lastErrorAt ?? null,
 				lastErrorMessage: listing?.lastErrorMessage ?? null,
-				listingUrl: listing?.listingUrl ?? null,
+				listingUrl: listing?.listingUrl?.startsWith('https://') ? listing.listingUrl : null,
 				hasPendingJob
 			};
 		}
