@@ -346,3 +346,109 @@ describe('TripAdvisorAdapter constructor guard', () => {
 		expect(() => new TripAdvisorAdapter()).toThrow('TRIPADVISOR_API_KEY');
 	});
 });
+
+// ─── Registry ────────────────────────────────────────────────────────────────
+
+describe('TripAdvisor registry registration', () => {
+	it('is registered under the tripadvisor slug', async () => {
+		const { getRegisteredPlatforms } = await import('../registry.js');
+		expect(getRegisteredPlatforms()).toContain('tripadvisor');
+	});
+});
+
+// ─── Edge cases ───────────────────────────────────────────────────────────────
+
+describe('TripAdvisorAdapter edge cases', () => {
+	beforeEach(setEnv);
+	afterEach(() => {
+		restoreEnv();
+		vi.restoreAllMocks();
+	});
+
+	it('uses fallback externalId when review has no id field', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn().mockResolvedValue({
+				ok: true,
+				json: () =>
+					Promise.resolve({
+						data: [
+							{
+								// no id field
+								rating: 4,
+								text: 'Nice place.',
+								lang: 'en',
+								published_date: '2026-02-01T00:00:00Z',
+								user: { username: 'anon' }
+							}
+						]
+					})
+			})
+		);
+
+		const { TripAdvisorAdapter } = await import('../tripadvisor/index.js');
+		const adapter = new TripAdvisorAdapter();
+		const reviews = await adapter.fetchReviews('99001', {} as never);
+
+		expect(reviews).toHaveLength(1);
+		expect(reviews[0].externalId).toBe('ta_99001_2026-02-01T00:00:00Z');
+	});
+
+	it('handles missing address_obj gracefully in fetchListing', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn().mockResolvedValue({
+				ok: true,
+				json: () =>
+					Promise.resolve({
+						location_id: '77777',
+						name: 'Bare Minimum Place'
+						// no address_obj, no lat/lng
+					})
+			})
+		);
+
+		const { TripAdvisorAdapter } = await import('../tripadvisor/index.js');
+		const adapter = new TripAdvisorAdapter();
+		const loc = await adapter.fetchListing('77777', {} as never);
+
+		expect(loc).not.toBeNull();
+		expect(loc?.name).toBe('Bare Minimum Place');
+		expect(loc?.streetAddress).toBeNull();
+		expect(loc?.city).toBeNull();
+		expect(loc?.countryCode).toBe('US');
+		expect(loc?.latitude).toBeNull();
+		expect(loc?.longitude).toBeNull();
+	});
+
+	it('filters search results that lack a location_id', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn().mockResolvedValue({
+				ok: true,
+				json: () =>
+					Promise.resolve({
+						data: [
+							{
+								location_id: '100',
+								name: 'Valid Place',
+								address_obj: { address_string: '1 Main St' }
+							},
+							{
+								// missing location_id — should be filtered
+								name: 'No ID Place',
+								address_obj: { address_string: '2 Other St' }
+							}
+						]
+					})
+			})
+		);
+
+		const { TripAdvisorAdapter } = await import('../tripadvisor/index.js');
+		const adapter = new TripAdvisorAdapter();
+		const results = await adapter.searchLocations({ query: 'test' });
+
+		expect(results).toHaveLength(1);
+		expect(results[0].locationId).toBe('100');
+	});
+});

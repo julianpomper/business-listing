@@ -434,3 +434,94 @@ describe('FoursquareAdapter constructor guard', () => {
 		expect(() => new FoursquareAdapter()).toThrow('FOURSQUARE_API_KEY');
 	});
 });
+
+// ─── Registry ────────────────────────────────────────────────────────────────
+
+describe('Foursquare registry registration', () => {
+	it('is registered under the foursquare slug', async () => {
+		const { getRegisteredPlatforms } = await import('../registry.js');
+		expect(getRegisteredPlatforms()).toContain('foursquare');
+	});
+});
+
+// ─── Edge cases ───────────────────────────────────────────────────────────────
+
+describe('FoursquareAdapter edge cases', () => {
+	beforeEach(setEnv);
+	afterEach(() => {
+		restoreEnv();
+		vi.restoreAllMocks();
+	});
+
+	it('returns undefined openingHours when no hours in place response', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn().mockResolvedValue({
+				ok: true,
+				json: () =>
+					Promise.resolve({
+						fsq_id: 'nohours',
+						name: 'No Hours Place',
+						geocodes: { main: { latitude: 0, longitude: 0 } },
+						location: { address: '1 Road', city: 'Town', region: 'ST', postcode: '00000', country: 'US' }
+						// no hours field
+					})
+			})
+		);
+
+		const { FoursquareAdapter } = await import('../foursquare/index.js');
+		const adapter = new FoursquareAdapter();
+		const loc = await adapter.fetchListing('nohours', {} as never);
+
+		expect(loc).not.toBeNull();
+		expect(loc?.openingHours).toBeUndefined();
+	});
+
+	it('handles missing geocodes gracefully (lat/lng null)', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn().mockResolvedValue({
+				ok: true,
+				json: () =>
+					Promise.resolve({
+						fsq_id: 'nogeo',
+						name: 'No Geo Place',
+						location: { address: '1 Road', city: 'Town', region: 'ST', postcode: '00000', country: 'US' }
+						// no geocodes
+					})
+			})
+		);
+
+		const { FoursquareAdapter } = await import('../foursquare/index.js');
+		const adapter = new FoursquareAdapter();
+		const loc = await adapter.fetchListing('nogeo', {} as never);
+
+		expect(loc).not.toBeNull();
+		expect(loc?.latitude).toBeNull();
+		expect(loc?.longitude).toBeNull();
+	});
+
+	it('filters searchPlaces results with empty string fsqId', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn().mockResolvedValue({
+				ok: true,
+				json: () =>
+					Promise.resolve({
+						results: [
+							{ fsq_id: 'valid-id', name: 'Good Place', location: { formatted_address: '1 Main' } },
+							{ fsq_id: '', name: 'Empty ID', location: { formatted_address: '2 Other' } }
+						]
+					})
+			})
+		);
+
+		const { FoursquareAdapter } = await import('../foursquare/index.js');
+		const adapter = new FoursquareAdapter();
+		const results = await adapter.searchPlaces({ query: 'test', latitude: 0, longitude: 0 });
+
+		// empty string fsqId is falsy — filtered out
+		expect(results).toHaveLength(1);
+		expect(results[0].fsqId).toBe('valid-id');
+	});
+});
