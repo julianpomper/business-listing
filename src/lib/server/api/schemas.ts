@@ -113,11 +113,6 @@ export type UpdateProfileInput = z.infer<typeof UpdateProfileSchema>;
 
 export const CreateApiKeySchema = z.object({
 	name: z.string().min(1).max(255),
-	scopes: z
-		.array(z.string().min(1).max(100))
-		.min(1)
-		.optional()
-		.default(['*']),
 	expiresAt: z.string().datetime({ offset: true }).optional()
 });
 

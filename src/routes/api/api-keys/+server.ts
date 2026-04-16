@@ -5,12 +5,13 @@
 import { json } from '@sveltejs/kit';
 import type { RequestEvent } from '@sveltejs/kit';
 import { db } from '$lib/server/db.js';
-import { apiKeys } from '$lib/server/db/schema/index.js';
+import { apiKeys, auditLogs } from '$lib/server/db/schema/index.js';
 import { eq, and, isNull, desc } from 'drizzle-orm';
 import { requireAuth } from '$lib/server/api/auth.js';
-import { internalError, badRequest } from '$lib/server/api/errors.js';
+import { internalError, badRequest, tooManyRequests } from '$lib/server/api/errors.js';
 import { CreateApiKeySchema } from '$lib/server/api/schemas.js';
 import { generateApiKey } from '$lib/server/api-keys.js';
+import { checkRateLimit } from '$lib/server/api/rateLimiter.js';
 
 export async function GET(event: RequestEvent) {
 	const user = requireAuth(event);
@@ -45,6 +46,16 @@ export async function GET(event: RequestEvent) {
 export async function POST(event: RequestEvent) {
 	const user = requireAuth(event);
 
+	// Rate limit: max 20 API key creations per account per hour
+	const rl = await checkRateLimit({
+		key: `api-keys:create:${user.accountId}`,
+		limit: 20,
+		windowSecs: 3600
+	});
+	if (!rl.allowed) {
+		throw tooManyRequests('API key creation limit reached. Try again later.');
+	}
+
 	let body: unknown;
 	try {
 		body = await event.request.json();
@@ -57,7 +68,7 @@ export async function POST(event: RequestEvent) {
 		throw badRequest('Validation failed', parsed.error.flatten());
 	}
 
-	const { name, scopes, expiresAt } = parsed.data;
+	const { name, expiresAt } = parsed.data;
 
 	const { key, hash, prefix } = generateApiKey();
 
@@ -69,7 +80,7 @@ export async function POST(event: RequestEvent) {
 				name,
 				keyHash: hash,
 				keyPrefix: prefix,
-				scopes: JSON.stringify(scopes),
+				scopes: JSON.stringify(['*']),
 				expiresAt: expiresAt ? new Date(expiresAt) : null
 			})
 			.returning({
@@ -80,6 +91,19 @@ export async function POST(event: RequestEvent) {
 				expiresAt: apiKeys.expiresAt,
 				createdAt: apiKeys.createdAt
 			});
+
+		// Audit log: API key created
+		db.insert(auditLogs)
+			.values({
+				accountId: user.accountId,
+				userId: user.id,
+				action: 'create',
+				entityType: 'api_key',
+				entityId: created.id,
+				ipAddress: event.request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null,
+				userAgent: event.request.headers.get('user-agent') ?? null
+			})
+			.catch((err) => console.error('[audit] Failed to log api_key create:', err));
 
 		return json(
 			{

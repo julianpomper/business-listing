@@ -198,7 +198,8 @@ export async function createKeycloakAdminUser(
 		);
 		if (!tokenRes.ok) {
 			const text = await tokenRes.text().catch(() => '');
-			return { ok: false, error: `Failed to obtain admin token (${tokenRes.status}): ${text}` };
+			console.error('[setup/keycloak] admin token error:', tokenRes.status, text);
+			return { ok: false, error: `Failed to authenticate with Keycloak (HTTP ${tokenRes.status})` };
 		}
 		const tokenData = (await tokenRes.json()) as { access_token: string };
 		adminToken = tokenData.access_token;
@@ -245,7 +246,8 @@ export async function createKeycloakAdminUser(
 
 		if (!createRes.ok) {
 			const text = await createRes.text().catch(() => '');
-			return { ok: false, error: `Failed to create Keycloak user (${createRes.status}): ${text}` };
+			console.error('[setup/keycloak] user creation error:', createRes.status, text);
+			return { ok: false, error: `Failed to create user in Keycloak (HTTP ${createRes.status})` };
 		}
 
 		// Extract user ID from Location header (Keycloak standard)

@@ -257,7 +257,7 @@ describe('createKeycloakAdminUser', () => {
 		const { createKeycloakAdminUser } = await import('../setup.js');
 		const result = await createKeycloakAdminUser('a@b.com', 'password123', 'Test');
 		expect(result.ok).toBe(false);
-		expect(result.error).toMatch(/admin token/i);
+		expect(result.error).toMatch(/authenticate with Keycloak/i);
 	});
 
 	it('returns ok:true with keycloakUserId on success', async () => {
