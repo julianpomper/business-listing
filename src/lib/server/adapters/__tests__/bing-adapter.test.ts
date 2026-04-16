@@ -469,8 +469,11 @@ describe('BingAdapter — exchangeCode (fetch-mocked)', () => {
 		expect(diffMs).toBeLessThan((expiresIn + 10) * 1000);
 	});
 
-	it('parses the account ID and name from an id_token if present', async () => {
-		// Build a minimal JWT-like id_token with base64url-encoded payload
+	it('does NOT parse id_token claims — externalAccountId and externalAccountName are left unset', async () => {
+		// Security fix: id_token payload must not be decoded without signature verification.
+		// Even when Microsoft returns an id_token, the adapter must ignore it to prevent
+		// a forged token from injecting arbitrary oid/name claims. externalAccountId is
+		// resolved later via an authenticated API call (fetchAccountId).
 		const claims = { oid: 'user-oid-001', name: 'Test User' };
 		const payloadB64 = Buffer.from(JSON.stringify(claims)).toString('base64url');
 		const fakeIdToken = `header.${payloadB64}.signature`;
@@ -492,8 +495,8 @@ describe('BingAdapter — exchangeCode (fetch-mocked)', () => {
 		const adapter = new BingAdapter();
 		const tokens = await adapter.exchangeCode({ code: 'code-oid', redirectUri: 'https://app.example.com/cb' });
 
-		expect(tokens.externalAccountId).toBe('user-oid-001');
-		expect(tokens.externalAccountName).toBe('Test User');
+		expect(tokens.externalAccountId).toBeUndefined();
+		expect(tokens.externalAccountName).toBeUndefined();
 	});
 
 	it('throws on non-OK token response', async () => {

@@ -422,23 +422,12 @@ export class BingAdapter implements PlatformAdapter {
 
 	/** Parse a Microsoft token response into our OAuthTokens shape. */
 	private parseTokenResponse(data: Record<string, unknown>): OAuthTokens {
-		// Decode the id_token (if present) to extract account info
-		let externalAccountId: string | undefined;
-		let externalAccountName: string | undefined;
-
-		try {
-			const idToken = data.id_token as string | undefined;
-			if (idToken) {
-				const parts = idToken.split('.');
-				if (parts.length === 3) {
-					const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-					externalAccountId = (claims.oid as string) ?? (claims.sub as string);
-					externalAccountName = (claims.name as string) ?? (claims.preferred_username as string);
-				}
-			}
-		} catch {
-			// Non-fatal
-		}
+		// NOTE: We intentionally do NOT parse the id_token JWT here.
+		// Decoding the payload without verifying the RS256 signature would allow a
+		// forged id_token to inject arbitrary oid/name claims. The externalAccountId
+		// is resolved securely via fetchAccountId() (an authenticated Bing API call)
+		// on the first operation that requires it. externalAccountName is cosmetic and
+		// left unset; it can be populated in a future authenticated Graph API call.
 
 		return {
 			accessToken: data.access_token as string,
@@ -446,9 +435,7 @@ export class BingAdapter implements PlatformAdapter {
 			expiresAt: data.expires_in
 				? new Date(Date.now() + (data.expires_in as number) * 1000)
 				: undefined,
-			scopes: BING_SCOPE,
-			externalAccountId,
-			externalAccountName
+			scopes: BING_SCOPE
 		};
 	}
 
