@@ -106,6 +106,45 @@ describe('isSetupComplete', () => {
 	});
 });
 
+// The migrate mock is set up at module level via vi.mock above.
+// We access it via the already-imported mock factory reference.
+describe('runMigrations', () => {
+	beforeEach(() => {
+		process.env.DATABASE_URL = 'postgres://test';
+		vi.clearAllMocks();
+	});
+
+	afterEach(() => {
+		delete process.env.DATABASE_URL;
+	});
+
+	it('returns ok:false when DATABASE_URL missing', async () => {
+		delete process.env.DATABASE_URL;
+		const { runMigrations } = await import('../setup.js');
+		const result = await runMigrations();
+		expect(result.ok).toBe(false);
+		expect(result.error).toMatch(/DATABASE_URL/);
+	});
+
+	it('returns ok:true when migrate resolves', async () => {
+		// migrate is already mocked to resolve in the module-level vi.mock
+		const { migrate } = await import('drizzle-orm/postgres-js/migrator');
+		vi.mocked(migrate).mockResolvedValue(undefined);
+		const { runMigrations } = await import('../setup.js');
+		const result = await runMigrations();
+		expect(result.ok).toBe(true);
+	});
+
+	it('returns ok:false with error message when migrate throws', async () => {
+		const { migrate } = await import('drizzle-orm/postgres-js/migrator');
+		vi.mocked(migrate).mockRejectedValue(new Error('schema out of date'));
+		const { runMigrations } = await import('../setup.js');
+		const result = await runMigrations();
+		expect(result.ok).toBe(false);
+		expect(result.error).toBe('schema out of date');
+	});
+});
+
 describe('verifyDatabaseConnection', () => {
 	beforeEach(() => {
 		process.env.DATABASE_URL = 'postgres://test';

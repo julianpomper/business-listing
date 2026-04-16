@@ -9,6 +9,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { SessionData } from '$lib/types/auth.js';
 
+// ── Setup module mock ─────────────────────────────────────────────────────
+// The hooks.server.ts now calls isSetupComplete() on every non-setup request.
+// Default to "setup is complete" so auth tests aren't disrupted by the setup gate.
+const mockIsSetupComplete = vi.fn().mockResolvedValue(true);
+vi.mock('$lib/server/setup.js', () => ({
+	isSetupComplete: mockIsSetupComplete
+}));
+
 // ── Auth module mock ───────────────────────────────────────────────────────
 // Define error classes inline so vi.mock hoisting can close over them.
 // The instances thrown in tests are created from the same factories below.
