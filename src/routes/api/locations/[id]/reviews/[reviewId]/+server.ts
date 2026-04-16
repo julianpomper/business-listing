@@ -9,7 +9,8 @@ import { db } from '$lib/server/db.js';
 import { locations, reviews, platformConnections } from '$lib/server/db/schema/index.js';
 import { eq, and } from 'drizzle-orm';
 import { requireAuth } from '$lib/server/api/auth.js';
-import { notFound, internalError, forbidden, badRequest } from '$lib/server/api/errors.js';
+import { notFound, internalError, forbidden, badRequest, tooManyRequests } from '$lib/server/api/errors.js';
+import { checkRateLimit } from '$lib/server/api/rateLimiter.js';
 import { getGoogleAdapter } from '$lib/server/adapters/google/index.js';
 import { getFacebookAdapter } from '$lib/server/adapters/facebook/index.js';
 import { getYelpAdapter } from '$lib/server/adapters/yelp/index.js';
@@ -20,6 +21,26 @@ const ReplySchema = z.object({ text: z.string().min(1).max(4000) });
 const StatusSchema = z.object({
 	status: z.enum(['new', 'read', 'replied', 'flagged', 'archived'])
 });
+
+/** Columns safe to return to clients — excludes repliedByUserId (internal user UUID). */
+const REVIEW_PUBLIC_COLUMNS = {
+	id: reviews.id,
+	locationId: reviews.locationId,
+	platform: reviews.platform,
+	externalId: reviews.externalId,
+	reviewerName: reviews.reviewerName,
+	reviewerPhotoUrl: reviews.reviewerPhotoUrl,
+	rating: reviews.rating,
+	body: reviews.body,
+	language: reviews.language,
+	status: reviews.status,
+	replyText: reviews.replyText,
+	repliedAt: reviews.repliedAt,
+	isVerified: reviews.isVerified,
+	reviewedAt: reviews.reviewedAt,
+	createdAt: reviews.createdAt,
+	updatedAt: reviews.updatedAt
+};
 
 /** Resolve the active platform connection and decrypt the access token. */
 async function getCredentials(accountId: string, platform: string) {
@@ -53,6 +74,14 @@ export async function POST(event: RequestEvent) {
 	const reviewId = event.params.reviewId!;
 
 	if (user.role === 'viewer') throw forbidden();
+
+	// 20 reply writes per minute per account to avoid platform API abuse
+	const rl = await checkRateLimit({
+		key: `reply-write:${user.accountId}:${locationId}`,
+		limit: 20,
+		windowSecs: 60
+	});
+	if (!rl.allowed) throw tooManyRequests('Reply rate limit exceeded. Please wait before trying again.');
 
 	const body = await event.request.json().catch(() => null);
 	const parsed = ReplySchema.safeParse(body);
@@ -102,7 +131,7 @@ export async function POST(event: RequestEvent) {
 				updatedAt: new Date()
 			})
 			.where(and(eq(reviews.id, reviewId), eq(reviews.locationId, locationId)))
-			.returning();
+			.returning(REVIEW_PUBLIC_COLUMNS);
 
 		return json({ data: updated });
 	} catch (err) {
@@ -118,6 +147,14 @@ export async function PATCH(event: RequestEvent) {
 	const reviewId = event.params.reviewId!;
 
 	if (user.role === 'viewer') throw forbidden();
+
+	// 20 reply writes per minute per account to avoid platform API abuse
+	const rl = await checkRateLimit({
+		key: `reply-write:${user.accountId}:${locationId}`,
+		limit: 20,
+		windowSecs: 60
+	});
+	if (!rl.allowed) throw tooManyRequests('Reply rate limit exceeded. Please wait before trying again.');
 
 	const body = await event.request.json().catch(() => null);
 
@@ -143,7 +180,7 @@ export async function PATCH(event: RequestEvent) {
 				.update(reviews)
 				.set({ status: statusParsed.data.status, updatedAt: new Date() })
 				.where(and(eq(reviews.id, reviewId), eq(reviews.locationId, locationId)))
-				.returning();
+				.returning(REVIEW_PUBLIC_COLUMNS);
 
 			if (!updated) throw notFound('Review');
 			return json({ data: updated });
@@ -184,7 +221,7 @@ export async function PATCH(event: RequestEvent) {
 				updatedAt: new Date()
 			})
 			.where(and(eq(reviews.id, reviewId), eq(reviews.locationId, locationId)))
-			.returning();
+			.returning(REVIEW_PUBLIC_COLUMNS);
 
 		return json({ data: updated });
 	} catch (err) {
@@ -200,6 +237,14 @@ export async function DELETE(event: RequestEvent) {
 	const reviewId = event.params.reviewId!;
 
 	if (user.role === 'viewer') throw forbidden();
+
+	// 20 reply writes per minute per account to avoid platform API abuse
+	const rl = await checkRateLimit({
+		key: `reply-write:${user.accountId}:${locationId}`,
+		limit: 20,
+		windowSecs: 60
+	});
+	if (!rl.allowed) throw tooManyRequests('Reply rate limit exceeded. Please wait before trying again.');
 
 	try {
 		const [location] = await db
@@ -244,7 +289,7 @@ export async function DELETE(event: RequestEvent) {
 				updatedAt: new Date()
 			})
 			.where(and(eq(reviews.id, reviewId), eq(reviews.locationId, locationId)))
-			.returning();
+			.returning(REVIEW_PUBLIC_COLUMNS);
 
 		return json({ data: updated });
 	} catch (err) {

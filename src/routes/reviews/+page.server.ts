@@ -48,7 +48,6 @@ export const load: PageServerLoad = async (event) => {
 				locationId: reviews.locationId,
 				locationName: locations.name,
 				platform: reviews.platform,
-				externalId: reviews.externalId,
 				reviewerName: reviews.reviewerName,
 				reviewerPhotoUrl: reviews.reviewerPhotoUrl,
 				rating: reviews.rating,

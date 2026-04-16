@@ -54,7 +54,24 @@ export async function GET(event: RequestEvent) {
 
 		const [rows, [{ total }], [aggregates]] = await Promise.all([
 			db
-				.select()
+				.select({
+					id: reviews.id,
+					locationId: reviews.locationId,
+					platform: reviews.platform,
+					externalId: reviews.externalId,
+					reviewerName: reviews.reviewerName,
+					reviewerPhotoUrl: reviews.reviewerPhotoUrl,
+					rating: reviews.rating,
+					body: reviews.body,
+					language: reviews.language,
+					status: reviews.status,
+					replyText: reviews.replyText,
+					repliedAt: reviews.repliedAt,
+					isVerified: reviews.isVerified,
+					reviewedAt: reviews.reviewedAt,
+					createdAt: reviews.createdAt,
+					updatedAt: reviews.updatedAt
+				})
 				.from(reviews)
 				.where(where)
 				.orderBy(desc(reviews.reviewedAt))

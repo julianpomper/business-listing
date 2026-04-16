@@ -107,6 +107,10 @@ vi.mock('$lib/server/crypto.js', () => ({
 	decryptToken: async (encrypted: string) => `decrypted_${encrypted}`
 }));
 
+vi.mock('$lib/server/api/rateLimiter.js', () => ({
+	checkRateLimit: async () => ({ allowed: true, remaining: 19, resetInSecs: 60 })
+}));
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 const editorUser: AuthUser = {
