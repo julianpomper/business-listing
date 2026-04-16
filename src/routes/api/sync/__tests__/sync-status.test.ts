@@ -37,6 +37,9 @@ const mockListings = [
 ];
 
 const mockActiveJobs: unknown[] = [];
+const mockActiveJobsWithPending = [
+	{ locationId: 'loc-1', platform: 'google', status: 'active', createdAt: new Date() }
+];
 
 vi.mock('$lib/server/db.js', () => ({
 	db: {
@@ -81,7 +84,7 @@ vi.mock('$lib/server/api/errors.js', () => ({
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 describe('GET /api/sync/status', () => {
-	beforeEach(() => {
+	beforeEach(async () => {
 		const { db } = vi.mocked(await import('$lib/server/db.js'));
 
 		let callCount = 0;
@@ -141,6 +144,61 @@ describe('GET /api/sync/status', () => {
 		expect(body.data.summary.notSynced).toBe(2);
 		expect(body.data.summary.total).toBe(4);
 	});
+
+	it('shows syncing status when active job exists for a cell', async () => {
+		const { db } = vi.mocked(await import('$lib/server/db.js'));
+
+		let callCount = 0;
+		(db.select as ReturnType<typeof vi.fn>).mockImplementation(() => {
+			callCount++;
+			const call = callCount;
+			return {
+				from: vi.fn().mockReturnThis(),
+				where: vi.fn().mockReturnThis(),
+				orderBy: vi.fn().mockReturnThis(),
+				then: vi.fn().mockImplementation((resolve: (v: unknown) => void) => {
+					if (call === 1) resolve(mockLocations);
+					else if (call === 2) resolve(mockConnections);
+					else if (call === 3) resolve(mockListings);
+					else resolve(mockActiveJobsWithPending); // active job for loc-1:google
+					return Promise.resolve();
+				})
+			};
+		});
+
+		const event = { request: new Request('http://localhost/api/sync/status') } as never;
+		const resp = await GET(event);
+		const body = await resp.json();
+		const loc1 = body.data.locations.find((l: { id: string }) => l.id === 'loc-1');
+		// Active job for loc-1:google overrides the stored 'synced' status
+		expect(loc1?.platforms?.google?.syncStatus).toBe('syncing');
+		expect(loc1?.platforms?.google?.hasPendingJob).toBe(true);
+		// facebook still shows error (no active job)
+		expect(loc1?.platforms?.facebook?.syncStatus).toBe('error');
+		expect(loc1?.platforms?.facebook?.hasPendingJob).toBe(false);
+	});
+
+	it('returns empty locations array when account has no locations', async () => {
+		const { db } = vi.mocked(await import('$lib/server/db.js'));
+
+		(db.select as ReturnType<typeof vi.fn>).mockImplementation(() => ({
+			from: vi.fn().mockReturnThis(),
+			where: vi.fn().mockReturnThis(),
+			orderBy: vi.fn().mockReturnThis(),
+			then: vi.fn().mockImplementation((resolve: (v: unknown) => void) => {
+				resolve([]);
+				return Promise.resolve();
+			})
+		}));
+
+		const event = { request: new Request('http://localhost/api/sync/status') } as never;
+		const resp = await GET(event);
+		expect(resp.status).toBe(200);
+		const body = await resp.json();
+		expect(body.data.locations).toEqual([]);
+		expect(body.data.connectedPlatforms).toEqual([]);
+		expect(body.data.summary.total).toBe(0);
+	});
 });
 
 describe('POST /api/sync/status', () => {
@@ -189,5 +247,106 @@ describe('POST /api/sync/status', () => {
 		} as never;
 		const resp = await POST(event);
 		expect(resp.status).toBe(202);
+		const body = await resp.json();
+		expect(body.data.queued).toBe(2);
+		expect(body.data.locations).toBe(1);
+		expect(body.data.platforms).toBe(2);
+	});
+
+	it('returns 202 queued:0 when no active locations', async () => {
+		const { db } = vi.mocked(await import('$lib/server/db.js'));
+
+		(db.select as ReturnType<typeof vi.fn>).mockImplementation(() => ({
+			from: vi.fn().mockReturnThis(),
+			where: vi.fn().mockReturnThis(),
+			orderBy: vi.fn().mockReturnThis(),
+			then: vi.fn().mockImplementation((resolve: (v: unknown) => void) => {
+				resolve([]); // no active locations
+				return Promise.resolve();
+			})
+		}));
+
+		const event = {
+			request: new Request('http://localhost/api/sync/status', { method: 'POST' })
+		} as never;
+		const resp = await POST(event);
+		expect(resp.status).toBe(202);
+		const body = await resp.json();
+		expect(body.data.queued).toBe(0);
+	});
+
+	it('returns 202 queued:0 when no connected platforms', async () => {
+		const { db } = vi.mocked(await import('$lib/server/db.js'));
+
+		let callCount = 0;
+		(db.select as ReturnType<typeof vi.fn>).mockImplementation(() => {
+			callCount++;
+			const call = callCount;
+			return {
+				from: vi.fn().mockReturnThis(),
+				where: vi.fn().mockReturnThis(),
+				orderBy: vi.fn().mockReturnThis(),
+				then: vi.fn().mockImplementation((resolve: (v: unknown) => void) => {
+					if (call === 1) resolve(mockLocations.slice(0, 1)); // one active location
+					else resolve([]); // no connected platforms
+					return Promise.resolve();
+				})
+			};
+		});
+
+		const event = {
+			request: new Request('http://localhost/api/sync/status', { method: 'POST' })
+		} as never;
+		const resp = await POST(event);
+		expect(resp.status).toBe(202);
+		const body = await resp.json();
+		expect(body.data.queued).toBe(0);
+	});
+
+	it('queues location × platform jobs (n×m matrix)', async () => {
+		const { db } = vi.mocked(await import('$lib/server/db.js'));
+
+		let callCount = 0;
+		(db.select as ReturnType<typeof vi.fn>).mockImplementation(() => {
+			callCount++;
+			const call = callCount;
+			return {
+				from: vi.fn().mockReturnThis(),
+				where: vi.fn().mockReturnThis(),
+				orderBy: vi.fn().mockReturnThis(),
+				then: vi.fn().mockImplementation((resolve: (v: unknown) => void) => {
+					if (call === 1)
+						resolve([
+							{ id: 'loc-1' },
+							{ id: 'loc-2' },
+							{ id: 'loc-3' }
+						]);
+					else
+						resolve([{ platform: 'google' }, { platform: 'facebook' }]);
+					return Promise.resolve();
+				})
+			};
+		});
+
+		const insertValuesSpy = vi.fn().mockReturnValue({
+			returning: vi.fn().mockResolvedValue(
+				Array.from({ length: 6 }, (_, i) => ({ id: `job-${i}` }))
+			)
+		});
+		(db.insert as ReturnType<typeof vi.fn>).mockReturnValue({ values: insertValuesSpy });
+
+		const event = {
+			request: new Request('http://localhost/api/sync/status', { method: 'POST' })
+		} as never;
+		const resp = await POST(event);
+		expect(resp.status).toBe(202);
+		const body = await resp.json();
+		// 3 locations × 2 platforms = 6 jobs
+		expect(body.data.queued).toBe(6);
+		expect(body.data.locations).toBe(3);
+		expect(body.data.platforms).toBe(2);
+		// Verify values was called with 6 job entries
+		const jobsInserted = insertValuesSpy.mock.calls[0][0] as unknown[];
+		expect(jobsInserted).toHaveLength(6);
 	});
 });
