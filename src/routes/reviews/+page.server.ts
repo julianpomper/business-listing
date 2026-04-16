@@ -74,7 +74,7 @@ export const load: PageServerLoad = async (event) => {
 			.select({ avgRating: avg(reviews.rating), total: count() })
 			.from(reviews)
 			.innerJoin(locations, eq(reviews.locationId, locations.id))
-			.where(and(eq(locations.accountId, user.accountId)))
+			.where(where)
 	]);
 
 	return {
