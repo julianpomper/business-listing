@@ -84,6 +84,7 @@ vi.mock('$lib/server/db/schema/index.js', () => ({
 
 vi.mock('drizzle-orm', () => ({
 	eq: (col: unknown, val: unknown) => ({ col, val, op: 'eq' }),
+	ne: (col: unknown, val: unknown) => ({ col, val, op: 'ne' }),
 	and: (...conds: unknown[]) => ({ conds, op: 'and' }),
 	ilike: (col: unknown, pattern: unknown) => ({ col, pattern, op: 'ilike' }),
 	count: () => ({ fn: 'COUNT' }),
@@ -343,6 +344,8 @@ describe('DELETE /api/users/[id]', () => {
 		mockQuery.users.findFirst.mockResolvedValue(targetDbUser);
 		mockAdmin.disableUser.mockResolvedValue(undefined);
 		mockDelete.mockReturnValue(makeChain([]));
+		// EAS-39: mock the "no other accounts share this Keycloak user" count query
+		mockSelect.mockReturnValue(makeChain([{ otherAccounts: 0 }]));
 	});
 
 	it('returns 401 for unauthenticated', async () => {
