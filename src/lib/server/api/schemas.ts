@@ -54,3 +54,41 @@ export type CreateLocationInput = z.infer<typeof CreateLocationSchema>;
 export type UpdateLocationInput = z.infer<typeof UpdateLocationSchema>;
 export type ListLocationsQuery = z.infer<typeof ListLocationsQuerySchema>;
 export type CreateConnectionInput = z.infer<typeof CreateConnectionSchema>;
+
+// ─── Users ────────────────────────────────────────────────────────────────────
+
+export const ListUsersQuerySchema = z.object({
+	page: z.coerce.number().int().min(1).optional().default(1),
+	pageSize: z.coerce.number().int().min(1).max(100).optional().default(20),
+	q: z.string().max(255).optional()
+});
+
+export const InviteUserSchema = z.object({
+	email: z.string().email().max(255),
+	name: z.string().max(255).optional(),
+	role: z.enum(['admin', 'editor', 'viewer']).optional().default('viewer')
+});
+
+export const UpdateUserSchema = z
+	.object({
+		role: z.enum(['admin', 'editor', 'viewer']),
+		isActive: z.boolean(),
+		name: z.string().max(255),
+		email: z.string().email().max(255)
+	})
+	.partial()
+	.refine((data) => Object.keys(data).length > 0, {
+		message: 'At least one field must be provided'
+	});
+
+export const UpdateProfileSchema = z.object({
+	name: z.string().min(1).max(255).optional(),
+	email: z.string().email().max(255).optional()
+}).refine((data) => Object.keys(data).length > 0, {
+	message: 'At least one field must be provided'
+});
+
+export type ListUsersQuery = z.infer<typeof ListUsersQuerySchema>;
+export type InviteUserInput = z.infer<typeof InviteUserSchema>;
+export type UpdateUserInput = z.infer<typeof UpdateUserSchema>;
+export type UpdateProfileInput = z.infer<typeof UpdateProfileSchema>;
