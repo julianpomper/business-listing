@@ -34,6 +34,21 @@ import type {
 
 const BING_API_BASE = 'https://bingplaces.com/api/v2';
 
+/**
+ * Valid Bing listing path format: accounts/{accountId}/locations/{locationId}
+ * Both IDs must be non-empty and contain only word characters and hyphens —
+ * no slashes, dots, or other path-traversal characters are allowed.
+ */
+const LISTING_PATH_RE = /^accounts\/[\w-]+\/locations\/[\w-]+$/;
+
+/**
+ * Validate that a listing path matches the expected format before use in a URL.
+ * Returns the path unchanged if valid, or null if it is malformed.
+ */
+function validateListingPath(path: string): string | null {
+	return LISTING_PATH_RE.test(path) ? path : null;
+}
+
 /** Microsoft Identity Platform base — uses the configured tenant */
 function msAuthBase(tenantId: string) {
 	return `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0`;
@@ -244,8 +259,13 @@ export class BingAdapter implements PlatformAdapter {
 		const { accessToken } = credentials;
 		if (!accessToken) return { success: false, error: 'Missing access token' };
 
+		const safePath = validateListingPath(externalId);
+		if (!safePath) {
+			return { success: false, error: 'Invalid externalId format' };
+		}
+
 		try {
-			const resp = await fetch(`${BING_API_BASE}/${externalId}`, {
+			const resp = await fetch(`${BING_API_BASE}/${safePath}`, {
 				method: 'PUT',
 				headers: this.jsonHeaders(accessToken),
 				body: JSON.stringify({ status: 'CLOSED_PERMANENTLY' })
@@ -269,8 +289,11 @@ export class BingAdapter implements PlatformAdapter {
 		const { accessToken } = credentials;
 		if (!accessToken) return null;
 
+		const safePath = validateListingPath(externalId);
+		if (!safePath) return null;
+
 		try {
-			const resp = await fetch(`${BING_API_BASE}/${externalId}`, {
+			const resp = await fetch(`${BING_API_BASE}/${safePath}`, {
 				headers: { Authorization: `Bearer ${accessToken}` }
 			});
 
@@ -398,10 +421,8 @@ export class BingAdapter implements PlatformAdapter {
 		// as a temporary bridge. A full listing path looks like:
 		//   accounts/{accountId}/locations/{locationId}
 		const ref = location.googlePlaceId;
-		if (ref && ref.startsWith('accounts/')) {
-			return ref;
-		}
-		return null;
+		if (!ref) return null;
+		return validateListingPath(ref);
 	}
 
 	/** Build a Bing Maps listing URL from the API response. */
