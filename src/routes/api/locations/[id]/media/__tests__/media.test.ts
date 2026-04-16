@@ -539,4 +539,198 @@ describe('POST /api/locations/[id]/media — edge cases', () => {
 		expect(thrown).toBeInstanceOf(Response);
 		expect((thrown as Response).status).toBe(400);
 	});
+
+	it('returns 400 when buffer is fewer than 4 bytes', async () => {
+		mockSelect.mockReturnValueOnce(locationChain(true));
+
+		// Only 3 bytes — detectMimeFromBytes returns null
+		const file = new File([new Uint8Array([0xff, 0xd8, 0xff])], 'tiny.jpg', { type: 'image/jpeg' });
+		const formData = new FormData();
+		formData.append('file', file);
+
+		const { POST } = await import('../+server.js');
+		const event = makeEvent({ id: 'loc-1' }, adminUser, {
+			formData: vi.fn().mockResolvedValue(formData)
+		});
+
+		let thrown: unknown;
+		try {
+			await POST(event);
+		} catch (e) {
+			thrown = e;
+		}
+
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(400);
+	});
+
+	it('detects GIF87a from magic bytes', async () => {
+		const fakeMedia = { id: 'm-gif', objectKey: 'accounts/acct-1/locations/loc-1/uuid.gif', type: 'photo', altText: null, fileSizeBytes: 64, createdAt: new Date() };
+
+		mockSelect
+			.mockReturnValueOnce(locationChain(true))
+			.mockReturnValueOnce({ from: () => ({ where: async () => [] }) }); // no listings
+
+		mockInsert.mockReturnValueOnce(insertChain(fakeMedia));
+		mockUploadObject.mockResolvedValue({
+			objectKey: 'accounts/acct-1/locations/loc-1/uuid.gif',
+			bucketName: 'listflow-media',
+			etag: 'gif-etag',
+			contentType: 'image/gif',
+			fileSizeBytes: 64
+		});
+		mockGetPresignedUrl.mockResolvedValue('https://minio/presigned/uuid.gif');
+
+		// GIF87a: 47 49 46 38 37 61
+		const gifBytes = new Uint8Array(64);
+		gifBytes[0] = 0x47; gifBytes[1] = 0x49; gifBytes[2] = 0x46;
+		gifBytes[3] = 0x38; gifBytes[4] = 0x37; gifBytes[5] = 0x61;
+
+		const file = new File([gifBytes], 'anim.gif', { type: 'image/gif' });
+		const formData = new FormData();
+		formData.append('file', file);
+
+		const { POST } = await import('../+server.js');
+		const event = makeEvent({ id: 'loc-1' }, adminUser, {
+			formData: vi.fn().mockResolvedValue(formData)
+		});
+
+		const res = await POST(event);
+		expect(res.status).toBe(201);
+		expect(mockUploadObject).toHaveBeenCalledWith(
+			expect.objectContaining({ contentType: 'image/gif' })
+		);
+	});
+
+	it('detects WebP from magic bytes (RIFF + WEBP brand)', async () => {
+		const fakeMedia = { id: 'm-webp', objectKey: 'accounts/acct-1/locations/loc-1/uuid.webp', type: 'photo', altText: null, fileSizeBytes: 64, createdAt: new Date() };
+
+		mockSelect
+			.mockReturnValueOnce(locationChain(true))
+			.mockReturnValueOnce({ from: () => ({ where: async () => [] }) });
+
+		mockInsert.mockReturnValueOnce(insertChain(fakeMedia));
+		mockUploadObject.mockResolvedValue({
+			objectKey: 'accounts/acct-1/locations/loc-1/uuid.webp',
+			bucketName: 'listflow-media',
+			etag: 'webp-etag',
+			contentType: 'image/webp',
+			fileSizeBytes: 64
+		});
+		mockGetPresignedUrl.mockResolvedValue('https://minio/presigned/uuid.webp');
+
+		// WebP: RIFF (0-3) + 4 byte file size + WEBP (8-11)
+		const webpBytes = new Uint8Array(64);
+		webpBytes[0] = 0x52; webpBytes[1] = 0x49; webpBytes[2] = 0x46; webpBytes[3] = 0x46; // RIFF
+		webpBytes[8] = 0x57; webpBytes[9] = 0x45; webpBytes[10] = 0x42; webpBytes[11] = 0x50; // WEBP
+
+		const file = new File([webpBytes], 'image.webp', { type: 'image/webp' });
+		const formData = new FormData();
+		formData.append('file', file);
+
+		const { POST } = await import('../+server.js');
+		const event = makeEvent({ id: 'loc-1' }, adminUser, {
+			formData: vi.fn().mockResolvedValue(formData)
+		});
+
+		const res = await POST(event);
+		expect(res.status).toBe(201);
+		expect(mockUploadObject).toHaveBeenCalledWith(
+			expect.objectContaining({ contentType: 'image/webp' })
+		);
+	});
+
+	it('rejects RIFF file that is not WebP (missing WEBP brand)', async () => {
+		mockSelect.mockReturnValueOnce(locationChain(true));
+
+		// RIFF header but "WAVE" brand — a WAV audio file, not WebP
+		const wavBytes = new Uint8Array(64);
+		wavBytes[0] = 0x52; wavBytes[1] = 0x49; wavBytes[2] = 0x46; wavBytes[3] = 0x46; // RIFF
+		wavBytes[8] = 0x57; wavBytes[9] = 0x41; wavBytes[10] = 0x56; wavBytes[11] = 0x45; // WAVE
+
+		const file = new File([wavBytes], 'audio.wav', { type: 'audio/wav' });
+		const formData = new FormData();
+		formData.append('file', file);
+
+		const { POST } = await import('../+server.js');
+		const event = makeEvent({ id: 'loc-1' }, adminUser, {
+			formData: vi.fn().mockResolvedValue(formData)
+		});
+
+		let thrown: unknown;
+		try {
+			await POST(event);
+		} catch (e) {
+			thrown = e;
+		}
+
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(400);
+	});
+
+	it('detects AVIF from magic bytes (ftyp box + avif brand)', async () => {
+		const fakeMedia = { id: 'm-avif', objectKey: 'accounts/acct-1/locations/loc-1/uuid.avif', type: 'photo', altText: null, fileSizeBytes: 64, createdAt: new Date() };
+
+		mockSelect
+			.mockReturnValueOnce(locationChain(true))
+			.mockReturnValueOnce({ from: () => ({ where: async () => [] }) });
+
+		mockInsert.mockReturnValueOnce(insertChain(fakeMedia));
+		mockUploadObject.mockResolvedValue({
+			objectKey: 'accounts/acct-1/locations/loc-1/uuid.avif',
+			bucketName: 'listflow-media',
+			etag: 'avif-etag',
+			contentType: 'image/avif',
+			fileSizeBytes: 64
+		});
+		mockGetPresignedUrl.mockResolvedValue('https://minio/presigned/uuid.avif');
+
+		// AVIF: 4-byte size + "ftyp" at 4–7 + "avif" brand at 8–11
+		const avifBytes = new Uint8Array(64);
+		avifBytes[4] = 0x66; avifBytes[5] = 0x74; avifBytes[6] = 0x79; avifBytes[7] = 0x70; // ftyp
+		avifBytes[8] = 0x61; avifBytes[9] = 0x76; avifBytes[10] = 0x69; avifBytes[11] = 0x66; // avif
+
+		const file = new File([avifBytes], 'image.avif', { type: 'image/avif' });
+		const formData = new FormData();
+		formData.append('file', file);
+
+		const { POST } = await import('../+server.js');
+		const event = makeEvent({ id: 'loc-1' }, adminUser, {
+			formData: vi.fn().mockResolvedValue(formData)
+		});
+
+		const res = await POST(event);
+		expect(res.status).toBe(201);
+		expect(mockUploadObject).toHaveBeenCalledWith(
+			expect.objectContaining({ contentType: 'image/avif' })
+		);
+	});
+
+	it('rejects MP4/MOV file whose ftyp brand is not avif/avis', async () => {
+		mockSelect.mockReturnValueOnce(locationChain(true));
+
+		// ftyp at offset 4 but brand "mp42" (a valid MP4 brand, not AVIF)
+		const mp4Bytes = new Uint8Array(64);
+		mp4Bytes[4] = 0x66; mp4Bytes[5] = 0x74; mp4Bytes[6] = 0x79; mp4Bytes[7] = 0x70; // ftyp
+		mp4Bytes[8] = 0x6d; mp4Bytes[9] = 0x70; mp4Bytes[10] = 0x34; mp4Bytes[11] = 0x32; // mp42
+
+		const file = new File([mp4Bytes], 'video.mp4', { type: 'video/mp4' });
+		const formData = new FormData();
+		formData.append('file', file);
+
+		const { POST } = await import('../+server.js');
+		const event = makeEvent({ id: 'loc-1' }, adminUser, {
+			formData: vi.fn().mockResolvedValue(formData)
+		});
+
+		let thrown: unknown;
+		try {
+			await POST(event);
+		} catch (e) {
+			thrown = e;
+		}
+
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(400);
+	});
 });

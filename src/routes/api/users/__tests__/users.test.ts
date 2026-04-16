@@ -79,6 +79,20 @@ vi.mock('$lib/server/db/schema/index.js', () => ({
 		lastLoginAt: 'u_lastLoginAt',
 		createdAt: 'u_createdAt',
 		updatedAt: 'u_updatedAt'
+	},
+	auditLogs: {
+		id: 'al_id',
+		accountId: 'al_accountId',
+		userId: 'al_userId',
+		action: 'al_action',
+		entityType: 'al_entityType',
+		entityId: 'al_entityId',
+		before: 'al_before',
+		after: 'al_after',
+		metadata: 'al_metadata',
+		ipAddress: 'al_ipAddress',
+		userAgent: 'al_userAgent',
+		createdAt: 'al_createdAt'
 	}
 }));
 
