@@ -12,7 +12,7 @@
 import type { IServerAdapter, AppControllerRoute, AppViewRoute, UIConfig, BullBoardQueues, ControllerHandlerReturnType } from '@bull-board/api/typings/app';
 import { createReadStream, existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 
 const UI_DIST = new URL('../../../../node_modules/@bull-board/ui/dist', import.meta.url).pathname;
@@ -138,15 +138,19 @@ export class SvelteKitBullBoardAdapter implements IServerAdapter {
 			const prefix = routePrefix.endsWith('/') ? routePrefix : `${routePrefix}/`;
 			if (path.startsWith(prefix) || path.startsWith(routePrefix)) {
 				const relativePath = path.slice(routePrefix.length).replace(/^\//, '');
-				// Security: prevent path traversal
-				const safePath = relativePath.replace(/\.\.\//g, '').replace(/^\//, '');
-				const filePath = join(fsDir, safePath);
-				if (!existsSync(filePath)) {
+				// Security: prevent path traversal by checking resolved path is inside fsDir
+				const filePath = join(fsDir, relativePath);
+				const resolvedFile = resolve(filePath);
+				const resolvedDir = resolve(fsDir);
+				if (!resolvedFile.startsWith(resolvedDir + '/') && resolvedFile !== resolvedDir) {
+					return new Response('Forbidden', { status: 403 });
+				}
+				if (!existsSync(resolvedFile)) {
 					return new Response('Not found', { status: 404 });
 				}
-				const ext = '.' + filePath.split('.').pop();
+				const ext = '.' + resolvedFile.split('.').pop();
 				const mime = MIME[ext] ?? 'application/octet-stream';
-				const contents = await readFile(filePath);
+				const contents = await readFile(resolvedFile);
 				return new Response(contents, {
 					headers: {
 						'Content-Type': mime,
