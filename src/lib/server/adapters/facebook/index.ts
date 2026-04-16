@@ -14,8 +14,10 @@ import type {
 	PlatformAdapter,
 	AdapterLocation,
 	AdapterCredentials,
+	AdapterReview,
 	OAuthTokens,
-	SyncResult
+	SyncResult,
+	ReviewReplyResult
 } from '../types.js';
 
 const GRAPH_BASE = 'https://graph.facebook.com/v21.0';
@@ -285,6 +287,70 @@ export class FacebookAdapter implements PlatformAdapter {
 		}
 
 		return resp.json();
+	}
+
+	// ─── Reviews ─────────────────────────────────────────────────────────────
+
+	async fetchReviews(
+		externalId: string,
+		credentials: AdapterCredentials
+	): Promise<AdapterReview[]> {
+		const { accessToken } = credentials;
+		if (!accessToken) return [];
+
+		try {
+			// Facebook ratings: GET /{page-id}/ratings
+			const params = new URLSearchParams({
+				fields: 'reviewer{name,pic},rating,review_text,has_rating,has_review,created_time,open_graph_story',
+				access_token: accessToken,
+				limit: '50'
+			});
+			const resp = await fetch(`${GRAPH_BASE}/${externalId}/ratings?${params}`);
+			if (!resp.ok) return [];
+
+			const data = await resp.json();
+			return (data.data ?? []).map((r: Record<string, unknown>) => {
+				const reviewer = r.reviewer as Record<string, string> | undefined;
+				return {
+					externalId: r.open_graph_story
+						? (r.open_graph_story as Record<string, string>).id
+						: `${externalId}_${r.created_time}`,
+					reviewerName: reviewer?.name,
+					reviewerPhotoUrl: reviewer?.pic,
+					rating: typeof r.rating === 'number' ? r.rating : undefined,
+					body: r.review_text as string | undefined,
+					isVerified: false,
+					reviewedAt: r.created_time ? new Date(r.created_time as string) : undefined
+				};
+			});
+		} catch {
+			return [];
+		}
+	}
+
+	async replyToReview(
+		reviewExternalId: string,
+		replyText: string,
+		credentials: AdapterCredentials
+	): Promise<ReviewReplyResult> {
+		const { accessToken } = credentials;
+		if (!accessToken) return { success: false, error: 'Missing access token' };
+
+		try {
+			// Post a comment on the review's story
+			const resp = await fetch(`${GRAPH_BASE}/${reviewExternalId}/comments`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ message: replyText, access_token: accessToken })
+			});
+			if (!resp.ok) {
+				const err = await resp.json().catch(() => ({ message: resp.statusText }));
+				return { success: false, error: `Facebook reply failed: ${JSON.stringify(err)}` };
+			}
+			return { success: true };
+		} catch (err) {
+			return { success: false, error: String(err) };
+		}
 	}
 
 	private fbPageToLocation(data: Record<string, unknown>): AdapterLocation {

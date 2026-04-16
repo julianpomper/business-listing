@@ -15,8 +15,10 @@ import type {
 	PlatformAdapter,
 	AdapterLocation,
 	AdapterCredentials,
+	AdapterReview,
 	OAuthTokens,
-	SyncResult
+	SyncResult,
+	ReviewReplyResult
 } from '../types.js';
 import { RateLimiter } from './rate-limiter.js';
 
@@ -362,6 +364,79 @@ export class GoogleAdapter implements PlatformAdapter {
 			isServiceAreaBusiness: false,
 			googlePlaceId: (gbp.name as string) ?? null
 		};
+	}
+
+	// ─── Reviews ─────────────────────────────────────────────────────────────
+
+	async fetchReviews(
+		externalId: string,
+		credentials: AdapterCredentials
+	): Promise<AdapterReview[]> {
+		const { accessToken } = credentials;
+		if (!accessToken) return [];
+
+		try {
+			// GBP reviews: GET {locationName}/reviews
+			const resp = await fetch(
+				`https://mybusiness.googleapis.com/v4/${externalId}/reviews?pageSize=50`,
+				{ headers: { Authorization: `Bearer ${accessToken}` } }
+			);
+			if (!resp.ok) return [];
+
+			const data = await resp.json();
+			const starMap: Record<string, number> = {
+				STAR_RATING_UNSPECIFIED: 0,
+				ONE: 1,
+				TWO: 2,
+				THREE: 3,
+				FOUR: 4,
+				FIVE: 5
+			};
+			return (data.reviews ?? []).map((r: Record<string, unknown>) => {
+				const reviewer = r.reviewer as Record<string, string> | undefined;
+				return {
+					externalId: r.reviewId as string,
+					reviewerName: reviewer?.displayName,
+					reviewerPhotoUrl: reviewer?.profilePhotoUrl,
+					rating: starMap[r.starRating as string],
+					body: r.comment as string | undefined,
+					isVerified: false,
+					reviewedAt: r.createTime ? new Date(r.createTime as string) : undefined
+				};
+			});
+		} catch {
+			return [];
+		}
+	}
+
+	async replyToReview(
+		reviewExternalId: string,
+		replyText: string,
+		credentials: AdapterCredentials
+	): Promise<ReviewReplyResult> {
+		const { accessToken } = credentials;
+		if (!accessToken) return { success: false, error: 'Missing access token' };
+
+		try {
+			const resp = await fetch(
+				`https://mybusiness.googleapis.com/v4/${reviewExternalId}/reply`,
+				{
+					method: 'PUT',
+					headers: {
+						Authorization: `Bearer ${accessToken}`,
+						'Content-Type': 'application/json'
+					},
+					body: JSON.stringify({ comment: replyText })
+				}
+			);
+			if (!resp.ok) {
+				const err = await resp.text();
+				return { success: false, error: `GBP reply failed: ${resp.status} ${err}` };
+			}
+			return { success: true };
+		} catch (err) {
+			return { success: false, error: String(err) };
+		}
 	}
 }
 

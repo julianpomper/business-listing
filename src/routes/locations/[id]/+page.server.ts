@@ -17,7 +17,7 @@ export const load = async (event: ServerLoadEvent) => {
 
 	if (!location) throw error(404, 'Location not found');
 
-	const [listings, recentJobs, reviewStats] = await Promise.all([
+	const [listings, recentJobs, reviewStats, recentReviews] = await Promise.all([
 		db.select().from(platformListings).where(eq(platformListings.locationId, id)),
 		db
 			.select()
@@ -28,7 +28,13 @@ export const load = async (event: ServerLoadEvent) => {
 		db
 			.select({ total: count(), avgRating: avg(reviews.rating) })
 			.from(reviews)
+			.where(eq(reviews.locationId, id)),
+		db
+			.select()
+			.from(reviews)
 			.where(eq(reviews.locationId, id))
+			.orderBy(desc(reviews.reviewedAt))
+			.limit(10)
 	]);
 
 	return {
@@ -38,6 +44,7 @@ export const load = async (event: ServerLoadEvent) => {
 		reviewStats: {
 			total: Number(reviewStats[0]?.total ?? 0),
 			avgRating: reviewStats[0]?.avgRating ? Number(reviewStats[0].avgRating).toFixed(1) : null
-		}
+		},
+		recentReviews
 	};
 };

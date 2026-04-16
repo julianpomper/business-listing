@@ -2,12 +2,16 @@
 	import { invalidateAll } from '$app/navigation';
 	import PlatformStatusBadge from '$lib/components/PlatformStatusBadge.svelte';
 	import SyncButton from '$lib/components/SyncButton.svelte';
+	import StarRating from '$lib/components/StarRating.svelte';
 	import Toast from '$lib/components/Toast.svelte';
 
 	let { data } = $props();
-	const { location, listings, recentJobs, reviewStats } = $derived(data);
+	const { location, listings, recentJobs, reviewStats, recentReviews } = $derived(data);
 
 	let toast = $state<{ message: string; type: 'success' | 'error' } | null>(null);
+	let replyingTo = $state<string | null>(null);
+	let replyText = $state('');
+	let replyLoading = $state(false);
 
 	function showToast(message: string, type: 'success' | 'error') {
 		toast = { message, type };
@@ -26,6 +30,48 @@
 			.filter(Boolean)
 			.join(', ')
 	);
+
+	async function fetchReviews() {
+		const res = await fetch(`/api/locations/${location.id}/reviews`, { method: 'POST' });
+		if (res.ok) {
+			showToast('Reviews fetched successfully', 'success');
+			await invalidateAll();
+		} else {
+			showToast('Failed to fetch reviews', 'error');
+		}
+	}
+
+	async function submitReply(reviewId: string) {
+		if (!replyText.trim()) return;
+		replyLoading = true;
+		try {
+			const res = await fetch(`/api/locations/${location.id}/reviews/${reviewId}`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ text: replyText.trim() })
+			});
+			if (res.ok) {
+				showToast('Reply posted', 'success');
+				replyingTo = null;
+				replyText = '';
+				await invalidateAll();
+			} else {
+				const body = await res.json().catch(() => ({}));
+				showToast(body.error ?? 'Failed to post reply', 'error');
+			}
+		} finally {
+			replyLoading = false;
+		}
+	}
+
+	async function updateReviewStatus(reviewId: string, status: string) {
+		await fetch(`/api/locations/${location.id}/reviews/${reviewId}`, {
+			method: 'PATCH',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ status })
+		});
+		await invalidateAll();
+	}
 
 	const jobStatusConfig = {
 		pending: 'text-yellow-600 bg-yellow-50',
@@ -169,6 +215,132 @@
 							</div>
 						{/each}
 					</div>
+				{/if}
+			</div>
+		</div>
+
+		<!-- Reviews section -->
+		<div class="lg:col-span-2">
+			<div class="bg-white border border-gray-200 rounded-xl p-6">
+				<div class="flex items-center justify-between mb-4">
+					<div>
+						<h2 class="text-base font-semibold text-gray-900">Reviews</h2>
+						{#if reviewStats.total > 0}
+							<div class="flex items-center gap-2 mt-1">
+								<StarRating rating={reviewStats.avgRating ? Number(reviewStats.avgRating) : null} size="sm" />
+								<span class="text-xs text-gray-500">{reviewStats.total} review{reviewStats.total === 1 ? '' : 's'}</span>
+							</div>
+						{/if}
+					</div>
+					<button
+						onclick={fetchReviews}
+						class="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+					>
+						<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+						</svg>
+						Fetch reviews
+					</button>
+				</div>
+
+				{#if recentReviews.length === 0}
+					<div class="text-center py-8">
+						<svg class="w-8 h-8 text-gray-300 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+						</svg>
+						<p class="text-sm text-gray-400">No reviews yet. Click "Fetch reviews" to pull from connected platforms.</p>
+					</div>
+				{:else}
+					<div class="space-y-4">
+						{#each recentReviews as review}
+							<div class="border border-gray-100 rounded-lg p-4">
+								<div class="flex items-start justify-between gap-4">
+									<div class="flex items-start gap-3 flex-1 min-w-0">
+										{#if review.reviewerPhotoUrl}
+											<img src={review.reviewerPhotoUrl} alt={review.reviewerName ?? 'Reviewer'} class="w-8 h-8 rounded-full object-cover shrink-0" />
+										{:else}
+											<div class="w-8 h-8 bg-gray-200 rounded-full flex items-center justify-center shrink-0">
+												<span class="text-gray-500 text-xs font-medium">
+													{review.reviewerName?.[0]?.toUpperCase() ?? '?'}
+												</span>
+											</div>
+										{/if}
+										<div class="flex-1 min-w-0">
+											<div class="flex items-center gap-2 flex-wrap">
+												<span class="text-sm font-medium text-gray-900">{review.reviewerName ?? 'Anonymous'}</span>
+												<span class="text-xs text-gray-400 capitalize">{review.platform}</span>
+												{#if review.reviewedAt}
+													<span class="text-xs text-gray-400">{new Date(review.reviewedAt).toLocaleDateString()}</span>
+												{/if}
+											</div>
+											<StarRating rating={review.rating} size="sm" />
+											{#if review.body}
+												<p class="mt-1 text-sm text-gray-700">{review.body}</p>
+											{/if}
+											{#if review.replyText}
+												<div class="mt-2 pl-3 border-l-2 border-blue-200">
+													<p class="text-xs text-gray-500 font-medium mb-0.5">Your reply</p>
+													<p class="text-sm text-gray-600">{review.replyText}</p>
+												</div>
+											{/if}
+											{#if replyingTo === review.id}
+												<div class="mt-3">
+													<textarea
+														bind:value={replyText}
+														rows="3"
+														placeholder="Write your reply…"
+														class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+													></textarea>
+													<div class="flex gap-2 mt-2">
+														<button
+															onclick={() => submitReply(review.id)}
+															disabled={replyLoading}
+															class="px-3 py-1.5 bg-blue-600 text-white text-xs font-medium rounded-lg hover:bg-blue-700 disabled:opacity-50 transition-colors"
+														>
+															{replyLoading ? 'Posting…' : 'Post reply'}
+														</button>
+														<button
+															onclick={() => { replyingTo = null; replyText = ''; }}
+															class="px-3 py-1.5 text-xs text-gray-600 hover:text-gray-900 transition-colors"
+														>
+															Cancel
+														</button>
+													</div>
+												</div>
+											{/if}
+										</div>
+									</div>
+									<div class="flex items-center gap-1 shrink-0">
+										{#if !review.replyText && (review.platform === 'google' || review.platform === 'facebook')}
+											<button
+												onclick={() => { replyingTo = review.id; replyText = ''; }}
+												class="text-xs text-blue-600 hover:text-blue-700 px-2 py-1 rounded hover:bg-blue-50 transition-colors"
+											>
+												Reply
+											</button>
+										{/if}
+										<select
+											value={review.status}
+											onchange={(e) => updateReviewStatus(review.id, (e.target as HTMLSelectElement).value)}
+											class="text-xs border border-gray-200 rounded px-1.5 py-1 text-gray-600 focus:outline-none focus:ring-1 focus:ring-blue-500"
+										>
+											<option value="new">New</option>
+											<option value="read">Read</option>
+											<option value="replied">Replied</option>
+											<option value="flagged">Flagged</option>
+											<option value="archived">Archived</option>
+										</select>
+									</div>
+								</div>
+							</div>
+						{/each}
+					</div>
+
+					{#if reviewStats.total > 10}
+						<div class="mt-4 text-center">
+							<p class="text-xs text-gray-400">Showing 10 of {reviewStats.total} reviews</p>
+						</div>
+					{/if}
 				{/if}
 			</div>
 		</div>

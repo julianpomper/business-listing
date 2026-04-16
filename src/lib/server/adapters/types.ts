@@ -54,6 +54,23 @@ export interface SyncResult {
 	error?: string;
 }
 
+/** A review fetched from a platform */
+export interface AdapterReview {
+	externalId: string;
+	reviewerName?: string;
+	reviewerPhotoUrl?: string;
+	rating?: number; // 1-5, null for text-only
+	body?: string;
+	language?: string;
+	isVerified?: boolean;
+	reviewedAt?: Date;
+}
+
+export interface ReviewReplyResult {
+	success: boolean;
+	error?: string;
+}
+
 export interface OAuthTokens {
 	accessToken: string;
 	refreshToken?: string;
@@ -96,4 +113,23 @@ export interface PlatformAdapter {
 		externalId: string,
 		credentials: AdapterCredentials
 	): Promise<AdapterLocation | null>;
+
+	/**
+	 * Fetch recent reviews for a location from the platform.
+	 * Returns empty array if not supported or no reviews.
+	 */
+	fetchReviews(
+		externalId: string,
+		credentials: AdapterCredentials
+	): Promise<AdapterReview[]>;
+
+	/**
+	 * Post a reply to a review on the platform.
+	 * Returns a result indicating success or failure.
+	 */
+	replyToReview(
+		reviewExternalId: string,
+		replyText: string,
+		credentials: AdapterCredentials
+	): Promise<ReviewReplyResult>;
 }

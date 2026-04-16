@@ -1,7 +1,7 @@
 import { requireAuth } from '$lib/server/auth/guards.js';
 import { db } from '$lib/server/db.js';
 import { locations, platformListings, syncQueue } from '$lib/server/db/schema/index.js';
-import { eq, and, count, inArray } from 'drizzle-orm';
+import { eq, and, count, desc } from 'drizzle-orm';
 import type { ServerLoadEvent } from '@sveltejs/kit';
 
 export const load = async (event: ServerLoadEvent) => {
@@ -48,7 +48,7 @@ export const load = async (event: ServerLoadEvent) => {
 			.select()
 			.from(locations)
 			.where(eq(locations.accountId, user.accountId))
-			.orderBy(locations.updatedAt)
+			.orderBy(desc(locations.updatedAt))
 			.limit(5)
 	]);
 
