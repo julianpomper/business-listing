@@ -4,7 +4,7 @@
  * All DB and queue calls are mocked — no real infrastructure required.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { RequestEvent } from '@sveltejs/kit';
 import type { AuthUser } from '$lib/types/auth.js';
 
@@ -40,7 +40,14 @@ vi.mock('$lib/server/queue/queues.js', () => ({
 // ─── Auth mock ────────────────────────────────────────────────────────────────
 
 vi.mock('$lib/server/api/auth.js', () => ({
-	requireAuth: (event: RequestEvent) => (event as unknown as { locals: { user: AuthUser } }).locals.user
+	requireAuth: (event: RequestEvent) => (event as unknown as { locals: { user: AuthUser } }).locals.user,
+	requireApiKeyScope: vi.fn() // no-op in tests
+}));
+
+const mockCheckRateLimit = vi.fn().mockResolvedValue({ allowed: true, remaining: 10, resetInSecs: 3600 });
+
+vi.mock('$lib/server/api/rateLimiter.js', () => ({
+	checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args)
 }));
 
 // ─── drizzle-orm stubs ────────────────────────────────────────────────────────
@@ -115,7 +122,28 @@ function insertChain(row: unknown) {
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 describe('POST /api/locations/[id]/media/[mediaId]/sync', () => {
-	beforeEach(() => vi.clearAllMocks());
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockCheckRateLimit.mockResolvedValue({ allowed: true, remaining: 10, resetInSecs: 3600 });
+	});
+	afterEach(() => vi.clearAllMocks());
+
+	it('returns 429 when rate limit is exceeded', async () => {
+		mockCheckRateLimit.mockResolvedValue({ allowed: false, remaining: 0, resetInSecs: 3599 });
+
+		const { POST } = await import('../[mediaId]/sync/+server.js');
+		const event = makeEvent({ id: 'loc-1', mediaId: 'm-1' });
+
+		let thrown: unknown;
+		try {
+			await POST(event);
+		} catch (e) {
+			thrown = e;
+		}
+
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(429);
+	});
 
 	it('returns 403 when viewer tries to sync', async () => {
 		const { POST } = await import('../[mediaId]/sync/+server.js');

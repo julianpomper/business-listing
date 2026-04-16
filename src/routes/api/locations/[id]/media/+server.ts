@@ -12,7 +12,7 @@ import { locations, media } from '$lib/server/db/schema/index.js';
 import { syncQueue } from '$lib/server/db/schema/sync_queue.js';
 import { platformListings } from '$lib/server/db/schema/platform_listings.js';
 import { eq, and, asc } from 'drizzle-orm';
-import { requireAuth } from '$lib/server/api/auth.js';
+import { requireAuth, requireApiKeyScope } from '$lib/server/api/auth.js';
 import { notFound, internalError, forbidden, badRequest, tooManyRequests } from '$lib/server/api/errors.js';
 import { checkRateLimit } from '$lib/server/api/rateLimiter.js';
 import { uploadObject, getPresignedUrl } from '$lib/server/minio.js';
@@ -31,6 +31,48 @@ const ALLOWED_CONTENT_TYPES = [
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
 const MediaTypeSchema = z.enum(['photo', 'logo', 'cover', 'video', 'menu', 'document']).default('photo');
+
+/**
+ * Magic byte signatures for allowed image types.
+ * Verifies that file content matches its declared MIME type.
+ */
+const MAGIC_SIGNATURES: Record<string, Array<{ offset: number; bytes: number[] }>> = {
+	'image/jpeg': [{ offset: 0, bytes: [0xff, 0xd8, 0xff] }],
+	'image/png':  [{ offset: 0, bytes: [0x89, 0x50, 0x4e, 0x47] }],
+	'image/webp': [{ offset: 0, bytes: [0x52, 0x49, 0x46, 0x46] }], // RIFF header; bytes 8-11 are "WEBP"
+	'image/gif':  [
+		{ offset: 0, bytes: [0x47, 0x49, 0x46, 0x38, 0x37, 0x61] }, // GIF87a
+		{ offset: 0, bytes: [0x47, 0x49, 0x46, 0x38, 0x39, 0x61] }  // GIF89a
+	],
+	'image/avif': [{ offset: 4, bytes: [0x66, 0x74, 0x79, 0x70] }]  // ftyp box
+};
+
+function verifyMagicBytes(buffer: Buffer, contentType: string): boolean {
+	const sigs = MAGIC_SIGNATURES[contentType];
+	if (!sigs) return false;
+	return sigs.some(({ offset, bytes }) => {
+		if (buffer.length < offset + bytes.length) return false;
+		return bytes.every((b, i) => buffer[offset + i] === b);
+	});
+}
+
+/** Strip internal storage fields before returning media items to clients */
+function toPublicMedia(row: Record<string, unknown>, url: string | null) {
+	return {
+		id: row.id,
+		locationId: row.locationId,
+		type: row.type,
+		status: row.status,
+		contentType: row.contentType,
+		fileSizeBytes: row.fileSizeBytes,
+		altText: row.altText,
+		caption: row.caption,
+		originalFilename: row.originalFilename,
+		sortOrder: row.sortOrder,
+		createdAt: row.createdAt,
+		url
+	};
+}
 
 /** GET /api/locations/[id]/media */
 export async function GET(event: RequestEvent) {
@@ -61,7 +103,7 @@ export async function GET(event: RequestEvent) {
 				} catch {
 					// Non-fatal — return null url if MinIO unreachable
 				}
-				return { ...row, url };
+				return toPublicMedia(row as Record<string, unknown>, url);
 			})
 		);
 
@@ -76,6 +118,7 @@ export async function GET(event: RequestEvent) {
 /** POST /api/locations/[id]/media — multipart upload */
 export async function POST(event: RequestEvent) {
 	const user = requireAuth(event);
+	requireApiKeyScope(event, 'locations:write');
 	const locationId = event.params.id!;
 
 	if (user.role === 'viewer') throw forbidden();
@@ -134,6 +177,11 @@ export async function POST(event: RequestEvent) {
 		// Read file buffer
 		const buffer = Buffer.from(await file.arrayBuffer());
 
+		// Verify actual file content matches declared MIME type (magic bytes)
+		if (!verifyMagicBytes(buffer, contentType)) {
+			throw badRequest('File content does not match the declared file type');
+		}
+
 		// Upload to MinIO
 		const uploadResult = await uploadObject({
 			objectKey,
@@ -190,9 +238,9 @@ export async function POST(event: RequestEvent) {
 			});
 		}
 
-		// Return the new record with a presigned URL
+		// Return the new record with a presigned URL (strip internal storage fields)
 		const url = await getPresignedUrl(inserted.objectKey, 3600);
-		return json({ data: { ...inserted, url } }, { status: 201 });
+		return json({ data: toPublicMedia(inserted as unknown as Record<string, unknown>, url) }, { status: 201 });
 	} catch (err) {
 		if (err instanceof Response) throw err;
 		console.error('[POST /api/locations/[id]/media]', err);

@@ -212,11 +212,17 @@ export async function processSyncJob(job: Job<SyncJobData>): Promise<void> {
 					throw new ValidationError(`No ${platform} listing found for location ${locationId}`);
 				}
 
-				// Load the media row
+				// Load the media row — scope by accountId and locationId for defence-in-depth
 				const [mediaRow] = await db
 					.select()
 					.from(media)
-					.where(eq(media.id, mediaId))
+					.where(
+						and(
+							eq(media.id, mediaId),
+							eq(media.locationId, locationId),
+							eq(media.accountId, location.accountId)
+						)
+					)
 					.limit(1);
 
 				if (!mediaRow) {

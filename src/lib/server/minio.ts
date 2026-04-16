@@ -14,8 +14,11 @@ function getConfig() {
 	const endpoint = process.env.MINIO_ENDPOINT ?? 'localhost';
 	const port = parseInt(process.env.MINIO_PORT ?? '9000', 10);
 	const useSSL = (process.env.MINIO_USE_SSL ?? 'false') === 'true';
-	const accessKey = process.env.MINIO_ACCESS_KEY ?? 'listflow';
-	const secretKey = process.env.MINIO_SECRET_KEY ?? 'changeme123';
+	const accessKey = process.env.MINIO_ACCESS_KEY;
+	const secretKey = process.env.MINIO_SECRET_KEY;
+	if (!accessKey || !secretKey) {
+		throw new Error('MINIO_ACCESS_KEY and MINIO_SECRET_KEY must be set');
+	}
 	return { endPoint: endpoint, port, useSSL, accessKey, secretKey };
 }
 

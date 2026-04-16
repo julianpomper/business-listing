@@ -3,7 +3,7 @@
  * The MinIO Client is mocked so tests run without infrastructure.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // ─── Hoisted mock setup so constants are available when vi.mock runs ──────────
 
@@ -57,6 +57,16 @@ import {
 	objectExists,
 	resetMinioClient
 } from '../minio.js';
+
+// Set required env vars for all tests in this file
+beforeEach(() => {
+	process.env.MINIO_ACCESS_KEY = 'test-access-key';
+	process.env.MINIO_SECRET_KEY = 'test-secret-key';
+});
+afterEach(() => {
+	delete process.env.MINIO_ACCESS_KEY;
+	delete process.env.MINIO_SECRET_KEY;
+});
 
 describe('ensureMediaBucket', () => {
 	beforeEach(() => {

@@ -10,12 +10,13 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { db } from '$lib/server/db.js';
 import { locations, media } from '$lib/server/db/schema/index.js';
 import { eq, and } from 'drizzle-orm';
-import { requireAuth } from '$lib/server/api/auth.js';
+import { requireAuth, requireApiKeyScope } from '$lib/server/api/auth.js';
 import { notFound, internalError, forbidden } from '$lib/server/api/errors.js';
 import { deleteObject } from '$lib/server/minio.js';
 
 export async function DELETE(event: RequestEvent) {
 	const user = requireAuth(event);
+	requireApiKeyScope(event, 'locations:write');
 	const locationId = event.params.id!;
 	const mediaId = event.params.mediaId!;
 

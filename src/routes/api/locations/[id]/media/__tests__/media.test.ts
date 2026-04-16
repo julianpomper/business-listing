@@ -62,7 +62,8 @@ vi.mock('$lib/server/queue/queues.js', () => ({
 // ─── Auth mock ────────────────────────────────────────────────────────────────
 
 vi.mock('$lib/server/api/auth.js', () => ({
-	requireAuth: (event: RequestEvent) => (event as unknown as { locals: { user: AuthUser } }).locals.user
+	requireAuth: (event: RequestEvent) => (event as unknown as { locals: { user: AuthUser } }).locals.user,
+	requireApiKeyScope: vi.fn() // no-op in tests (session auth has no scopes)
 }));
 
 const mockCheckRateLimit = vi.fn().mockResolvedValue({ allowed: true, remaining: 10, resetInSecs: 3600 });
@@ -291,7 +292,10 @@ describe('POST /api/locations/[id]/media', () => {
 		mockGetPresignedUrl.mockResolvedValue('https://minio/presigned/uuid.jpg');
 		mockEnqueueSyncJob.mockResolvedValue('job-1');
 
-		const file = new File([new Uint8Array(512)], 'photo.jpg', { type: 'image/jpeg' });
+		// Use valid JPEG magic bytes (FF D8 FF) so the magic-byte check passes
+		const jpegBytes = new Uint8Array(512);
+		jpegBytes[0] = 0xff; jpegBytes[1] = 0xd8; jpegBytes[2] = 0xff;
+		const file = new File([jpegBytes], 'photo.jpg', { type: 'image/jpeg' });
 		const formData = new FormData();
 		formData.append('file', file);
 		formData.append('type', 'photo');
@@ -437,6 +441,30 @@ describe('POST /api/locations/[id]/media — edge cases', () => {
 
 		expect(thrown).toBeInstanceOf(Response);
 		expect((thrown as Response).status).toBe(429);
+	});
+
+	it('returns 400 when magic bytes do not match declared content type', async () => {
+		mockSelect.mockReturnValueOnce(locationChain(true));
+
+		// File claims to be JPEG but has no valid magic bytes
+		const file = new File([new Uint8Array(20)], 'evil.jpg', { type: 'image/jpeg' });
+		const formData = new FormData();
+		formData.append('file', file);
+
+		const { POST } = await import('../+server.js');
+		const event = makeEvent({ id: 'loc-1' }, adminUser, {
+			formData: vi.fn().mockResolvedValue(formData)
+		});
+
+		let thrown: unknown;
+		try {
+			await POST(event);
+		} catch (e) {
+			thrown = e;
+		}
+
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(400);
 	});
 
 	it('returns 400 when file exceeds 10 MB limit', async () => {
