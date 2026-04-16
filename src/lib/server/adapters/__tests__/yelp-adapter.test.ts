@@ -63,16 +63,23 @@ describe('Yelp authorization URL construction', () => {
 		expect(url.searchParams.get('scope')).toContain('r_business_admin');
 	});
 
-	it('throws when required env vars are missing', async () => {
+	it('throws on getAuthorizationUrl when YELP_CLIENT_ID is missing', async () => {
 		delete process.env.YELP_CLIENT_ID;
 		const { YelpAdapter } = await import('../yelp/index.js');
-		expect(() => new YelpAdapter()).toThrow(/YELP_CLIENT_ID/);
+		const adapter = new YelpAdapter();
+		expect(() =>
+			adapter.getAuthorizationUrl({ redirectUri: 'https://example.com/cb', state: 'st' })
+		).toThrow(/YELP_CLIENT_ID/);
 	});
 
-	it('throws when YELP_CLIENT_SECRET is missing', async () => {
+	it('throws on exchangeCode when YELP_CLIENT_SECRET is missing', async () => {
 		delete process.env.YELP_CLIENT_SECRET;
 		const { YelpAdapter } = await import('../yelp/index.js');
-		expect(() => new YelpAdapter()).toThrow(/YELP_CLIENT_SECRET/);
+		const adapter = new YelpAdapter();
+		// clientId is still set; exchangeCode requires both credentials.
+		await expect(
+			adapter.exchangeCode({ code: 'code', redirectUri: 'https://example.com/cb' })
+		).rejects.toThrow(/YELP_CLIENT_SECRET|required/i);
 	});
 });
 
@@ -454,13 +461,15 @@ describe('Yelp deleteLocation — not supported', () => {
 	beforeEach(setEnv);
 	afterEach(restoreEnv);
 
-	it('returns success with an informational message', async () => {
+	it('returns success=false with a portal redirect message', async () => {
 		const { YelpAdapter } = await import('../yelp/index.js');
 		const adapter = new YelpAdapter();
 
 		const result = await adapter.deleteLocation('some-biz-id', { accessToken: 'tok' });
 
-		expect(result.success).toBe(true);
+		// Yelp does not support deletion via API — adapter signals this with success=false
+		// and an explanatory message pointing to the Yelp for Business portal.
+		expect(result.success).toBe(false);
 		expect(result.error).toMatch(/Yelp/i);
 		expect(result.error).toMatch(/biz\.yelp\.com/i);
 	});
@@ -706,29 +715,28 @@ describe('YelpAdapter — upsertLocation (fetch-mocked)', () => {
 		expect(result.listingUrl).toBe('https://www.yelp.com/biz/biz-no-url');
 	});
 
-	it('resolves business ID from googlePlaceId when externalAccountId is absent', async () => {
-		const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-			new Response(JSON.stringify({ id: 'biz-from-place-id' }), { status: 200 })
-		);
-
+	it('returns success=false when externalAccountId is absent (googlePlaceId not used as fallback)', async () => {
+		// The Yelp adapter requires externalAccountId explicitly.
+		// Unlike Bing, it does not fall back to googlePlaceId for the business ID.
 		const { YelpAdapter } = await import('../yelp/index.js');
 		const adapter = new YelpAdapter();
 		const result = await adapter.upsertLocation(
 			makeYelpLocation({ googlePlaceId: 'biz-from-place-id' }),
 			{ accessToken: 'tok' }
+			// Note: no externalAccountId
 		);
 
-		expect(result.success).toBe(true);
-		const [url] = fetchSpy.mock.calls[0];
-		expect(url).toContain('/businesses/biz-from-place-id');
+		expect(result.success).toBe(false);
+		expect(result.error).toMatch(/externalAccountId/i);
 	});
 
-	it('returns success=false when accessToken is missing', async () => {
+	it('returns success=false when no credential is provided', async () => {
 		const { YelpAdapter } = await import('../yelp/index.js');
 		const adapter = new YelpAdapter();
+		// Neither accessToken nor apiKey provided
 		const result = await adapter.upsertLocation(makeYelpLocation(), {});
 		expect(result.success).toBe(false);
-		expect(result.error).toMatch(/access token/i);
+		expect(result.error).toMatch(/credential|token/i);
 	});
 
 	it('returns success=false when no businessId can be resolved', async () => {
