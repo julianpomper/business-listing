@@ -33,6 +33,14 @@ describe('buildAuthorizationUrl', () => {
 		expect(url.searchParams.get('response_type')).toBe('code');
 		expect(url.searchParams.get('scope')).toContain('openid');
 		expect(url.searchParams.get('state')).toBe('abc123');
+		expect(url.searchParams.get('nonce')).toBeNull(); // not set without nonce arg
+	});
+
+	it('includes the nonce parameter when provided', async () => {
+		const { buildAuthorizationUrl } = await import('../oidc.js');
+		const url = buildAuthorizationUrl('http://app.test/auth/callback', 'csrf-state', 'oidc-nonce');
+		expect(url.searchParams.get('state')).toBe('csrf-state');
+		expect(url.searchParams.get('nonce')).toBe('oidc-nonce');
 	});
 });
 

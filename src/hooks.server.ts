@@ -114,13 +114,24 @@ async function hydrateUserFromApiKey(
 
 		if (!user || !user.keycloakId) return;
 
+		// Parse scopes from JSON; fall back to full access on parse error.
+		let parsedScopes: string[] | null = null;
+		try {
+			parsedScopes = JSON.parse(row.scopes) as string[];
+		} catch {
+			parsedScopes = ['*'];
+		}
+
 		event.locals.user = {
 			id: user.id,
 			accountId: user.accountId,
 			keycloakId: user.keycloakId,
 			email: user.email,
 			name: user.name ?? null,
-			role: user.role
+			role: user.role,
+			// Expose scopes so route handlers can enforce fine-grained permissions.
+			// ["*"] means full access; any other value restricts the key's capabilities.
+			apiKeyScopes: parsedScopes
 		};
 
 		// Fire-and-forget last_used_at update

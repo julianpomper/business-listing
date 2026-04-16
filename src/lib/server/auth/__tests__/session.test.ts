@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { SessionData, OidcState } from '$lib/types/auth.js';
 
 /** Minimal mock of SvelteKit Cookies interface */
@@ -17,6 +17,36 @@ function makeCookieStore(): { store: Map<string, string>; cookies: import('@svel
 beforeEach(() => {
 	process.env.SESSION_SECRET = 'test-secret-that-is-at-least-32chars!!';
 	process.env.NODE_ENV = 'test';
+});
+
+describe('getEncryptionKey validation', () => {
+	it('throws when SESSION_SECRET is absent', async () => {
+		delete process.env.SESSION_SECRET;
+		vi.resetModules();
+		const { setSessionCookie } = await import('../session.js');
+		const { cookies } = makeCookieStore();
+		const session: SessionData = {
+			accessToken: 'at',
+			refreshToken: 'rt',
+			accessTokenExpiresAt: Date.now() + 300_000,
+			refreshTokenExpiresAt: Date.now() + 1_800_000
+		};
+		expect(() => setSessionCookie(cookies, session)).toThrow('SESSION_SECRET env var must be set');
+	});
+
+	it('throws when SESSION_SECRET is shorter than 32 characters', async () => {
+		process.env.SESSION_SECRET = 'tooshort';
+		vi.resetModules();
+		const { setSessionCookie } = await import('../session.js');
+		const { cookies } = makeCookieStore();
+		const session: SessionData = {
+			accessToken: 'at',
+			refreshToken: 'rt',
+			accessTokenExpiresAt: Date.now() + 300_000,
+			refreshTokenExpiresAt: Date.now() + 1_800_000
+		};
+		expect(() => setSessionCookie(cookies, session)).toThrow('at least 32 characters');
+	});
 });
 
 describe('session cookie', () => {

@@ -19,14 +19,23 @@ const OIDC_STATE_COOKIE = 'lf_oidc_state';
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12; // 96-bit IV for GCM
 
+/** Minimum allowed length for SESSION_SECRET to ensure sufficient entropy. */
+const MIN_SECRET_LENGTH = 32;
+
 function getEncryptionKey(): Buffer {
 	const secret = process.env.SESSION_SECRET;
 	if (!secret) {
 		throw new Error('SESSION_SECRET env var must be set for cookie encryption');
 	}
-	// Use HKDF-SHA256 to derive a proper 32-byte key regardless of input entropy
+	if (secret.length < MIN_SECRET_LENGTH) {
+		throw new Error(
+			`SESSION_SECRET must be at least ${MIN_SECRET_LENGTH} characters long for adequate entropy`
+		);
+	}
+	// Use HKDF-SHA256 to derive a proper 32-byte key regardless of input entropy.
+	// The info parameter binds the key to this specific algorithm context.
 	return Buffer.from(
-		hkdfSync('sha256', Buffer.from(secret, 'utf-8'), 'listflow-session', '', 32)
+		hkdfSync('sha256', Buffer.from(secret, 'utf-8'), 'listflow-session', 'aes-256-gcm', 32)
 	);
 }
 
@@ -51,10 +60,26 @@ function decrypt(data: string): string {
 	return decipher.update(ciphertext) + decipher.final('utf-8');
 }
 
+/**
+ * Whether to set the Secure flag on cookies.
+ * Enabled when NODE_ENV=production OR when the FORCE_SECURE_COOKIES env var is set,
+ * so that staging/preview environments over HTTPS can opt in without NODE_ENV=production.
+ */
+const IS_SECURE =
+	process.env.NODE_ENV === 'production' || process.env.FORCE_SECURE_COOKIES === 'true';
+
 const BASE_COOKIE_OPTIONS = {
 	httpOnly: true,
-	secure: process.env.NODE_ENV === 'production',
+	secure: IS_SECURE,
 	sameSite: 'lax' as const,
+	path: '/'
+};
+
+/** Stricter options for short-lived CSRF-protection cookies. */
+const CSRF_COOKIE_OPTIONS = {
+	httpOnly: true,
+	secure: IS_SECURE,
+	sameSite: 'strict' as const,
 	path: '/'
 };
 
@@ -91,7 +116,7 @@ export function clearSessionCookie(cookies: Cookies): void {
 /** Store OIDC state in a short-lived (5 min) cookie during the login flow. */
 export function setOidcStateCookie(cookies: Cookies, state: OidcState): void {
 	cookies.set(OIDC_STATE_COOKIE, encrypt(JSON.stringify(state)), {
-		...BASE_COOKIE_OPTIONS,
+		...CSRF_COOKIE_OPTIONS,
 		maxAge: 5 * 60 // 5 minutes
 	});
 }
@@ -109,5 +134,5 @@ export function getOidcStateCookie(cookies: Cookies): OidcState | null {
 
 /** Delete the OIDC state cookie after the callback is processed. */
 export function clearOidcStateCookie(cookies: Cookies): void {
-	cookies.delete(OIDC_STATE_COOKIE, { path: '/' });
+	cookies.delete(OIDC_STATE_COOKIE, { path: '/', sameSite: 'strict' });
 }

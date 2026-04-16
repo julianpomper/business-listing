@@ -29,9 +29,11 @@ export function generateRandomState(length = 32): string {
  * Build the Keycloak authorization URL to redirect the browser to.
  *
  * @param redirectUri  The callback URL registered with Keycloak
- * @param state        CSRF state / nonce (should be stored in a short-lived cookie)
+ * @param state        CSRF state (should be stored in a short-lived cookie and compared in callback)
+ * @param nonce        OIDC nonce for token replay protection — embedded by Keycloak in the
+ *                     returned access/ID token and must be verified in the callback.
  */
-export function buildAuthorizationUrl(redirectUri: string, state: string): URL {
+export function buildAuthorizationUrl(redirectUri: string, state: string, nonce?: string): URL {
 	const config = getKeycloakConfig();
 	const url = new URL(config.authorizationEndpoint);
 	url.searchParams.set('client_id', config.clientId);
@@ -39,6 +41,9 @@ export function buildAuthorizationUrl(redirectUri: string, state: string): URL {
 	url.searchParams.set('response_type', 'code');
 	url.searchParams.set('scope', 'openid profile email');
 	url.searchParams.set('state', state);
+	if (nonce) {
+		url.searchParams.set('nonce', nonce);
+	}
 	return url;
 }
 

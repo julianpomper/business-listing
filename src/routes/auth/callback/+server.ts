@@ -23,9 +23,17 @@ import {
 	OidcError,
 	JwtVerificationError
 } from '$lib/server/auth/index.js';
+import { checkRateLimit } from '$lib/server/api/rateLimiter.js';
 import type { SessionData } from '$lib/types/auth.js';
 
-export const GET: RequestHandler = async ({ url, cookies }) => {
+export const GET: RequestHandler = async ({ url, cookies, request }) => {
+	// Rate-limit callback attempts per IP — 20 per 10 minutes
+	const clientIp = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? 'unknown';
+	const rl = await checkRateLimit({ key: `auth:callback:${clientIp}`, limit: 20, windowSecs: 600 });
+	if (!rl.allowed) {
+		throw error(429, 'Too many requests');
+	}
+
 	const code = url.searchParams.get('code');
 	const stateParam = url.searchParams.get('state');
 	const errorParam = url.searchParams.get('error');
@@ -73,6 +81,17 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 			throw error(502, 'Authentication failed — invalid token received');
 		}
 		throw err;
+	}
+
+	// ── OIDC nonce verification (token replay protection) ──
+	// oidcNonce is set for all logins initiated after this security fix.
+	// We skip the check for old sessions without oidcNonce for backward compatibility,
+	// but new sessions always include it.
+	if (storedState.oidcNonce) {
+		if (!claims.nonce || claims.nonce !== storedState.oidcNonce) {
+			console.error('[auth/callback] OIDC nonce mismatch — possible token replay attack');
+			throw error(400, 'Authentication failed — nonce mismatch');
+		}
 	}
 
 	const user = await resolveUserFromClaims(claims);
