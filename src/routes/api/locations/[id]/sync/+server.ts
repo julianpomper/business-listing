@@ -11,12 +11,38 @@ import { locations, platformListings, syncQueue } from '$lib/server/db/schema/in
 import { eq, and } from 'drizzle-orm';
 import { requireAuth } from '$lib/server/api/auth.js';
 import { notFound, internalError, forbidden } from '$lib/server/api/errors.js';
+import { checkRateLimit } from '$lib/server/api/rateLimiter.js';
 
 export async function POST(event: RequestEvent) {
 	const user = requireAuth(event);
 	const { id } = event.params as { id: string };
 
 	if (user.role === 'viewer') throw forbidden();
+
+	// Rate limit: 5 sync requests per location per user per minute
+	const rl = await checkRateLimit({
+		key: `sync:${user.accountId}:${event.params.id}`,
+		limit: 5,
+		windowSecs: 60
+	});
+	if (!rl.allowed) {
+		return new Response(
+			JSON.stringify({
+				error: 'Too many sync requests. Please wait before retrying.',
+				retryAfter: rl.resetInSecs
+			}),
+			{
+				status: 429,
+				headers: {
+					'Content-Type': 'application/json',
+					'Retry-After': String(rl.resetInSecs),
+					'X-RateLimit-Limit': '5',
+					'X-RateLimit-Remaining': '0',
+					'X-RateLimit-Reset': String(Math.floor(Date.now() / 1000) + rl.resetInSecs)
+				}
+			}
+		);
+	}
 
 	try {
 		// Verify ownership
