@@ -7,8 +7,12 @@
  * Environment variable required:
  *   ENCRYPTION_KEY — 64-char hex string (32 bytes)
  *   Generate with: openssl rand -hex 32
+ *
+ * OAuth state signing:
+ *   signOAuthState / verifyOAuthState use HMAC-SHA256 keyed with SESSION_SECRET
+ *   to produce tamper-proof state tokens for OAuth CSRF protection.
  */
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 
 const ALGORITHM = 'aes-256-gcm';
 
@@ -58,4 +62,64 @@ export async function decryptToken(ciphertext: string): Promise<string> {
 
 	const decrypted = Buffer.concat([decipher.update(data), decipher.final()]);
 	return decrypted.toString('utf8');
+}
+
+// ─── OAuth state signing ───────────────────────────────────────────────────────
+
+function getSessionSecret(): string {
+	const secret = process.env.SESSION_SECRET;
+	if (!secret || secret.length < 32) {
+		throw new Error('SESSION_SECRET must be set to at least 32 characters');
+	}
+	return secret;
+}
+
+/**
+ * Create a tamper-proof OAuth state token.
+ *
+ * Format: {base64url_payload}.{base64url_hmac}
+ *
+ * The payload is HMAC-SHA256 signed with SESSION_SECRET so that any
+ * alteration to the state (e.g. a forged accountId) is detected on callback.
+ */
+export function signOAuthState(data: Record<string, unknown>): string {
+	const secret = getSessionSecret();
+	const payload = Buffer.from(JSON.stringify(data)).toString('base64url');
+	const sig = createHmac('sha256', secret).update(payload).digest('base64url');
+	return `${payload}.${sig}`;
+}
+
+/**
+ * Verify a state token produced by signOAuthState.
+ *
+ * Returns the parsed payload on success, or null if the token is missing,
+ * malformed, or the signature does not match (constant-time comparison).
+ */
+export function verifyOAuthState(state: string | null | undefined): Record<string, unknown> | null {
+	if (!state) return null;
+	try {
+		const secret = getSessionSecret();
+		const dotIndex = state.lastIndexOf('.');
+		if (dotIndex === -1) return null;
+
+		const payload = state.slice(0, dotIndex);
+		const sig = state.slice(dotIndex + 1);
+
+		const expected = createHmac('sha256', secret).update(payload).digest('base64url');
+
+		// Constant-time comparison to prevent timing attacks
+		if (expected.length !== sig.length) return null;
+		let diff = 0;
+		for (let i = 0; i < expected.length; i++) {
+			diff |= expected.charCodeAt(i) ^ sig.charCodeAt(i);
+		}
+		if (diff !== 0) return null;
+
+		return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Record<
+			string,
+			unknown
+		>;
+	} catch {
+		return null;
+	}
 }

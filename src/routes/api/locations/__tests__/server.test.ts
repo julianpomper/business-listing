@@ -75,26 +75,6 @@ function makeEvent(opts: {
 	} as unknown as RequestEvent;
 }
 
-// Build a chainable mock that resolves to a value at the end
-function chainable(resolve: unknown) {
-	const proxy: Record<string, unknown> = {};
-	const handler: ProxyHandler<object> = {
-		get(_t, prop) {
-			if (prop === 'then') return undefined; // not a Promise
-			return () => new Proxy({}, handler);
-		}
-	};
-	// terminal methods that return real values
-	const terminal = new Proxy({}, {
-		get(_t, prop) {
-			// returning will return our data
-			if (prop === 'then') return undefined;
-			return async () => resolve;
-		}
-	});
-	return terminal;
-}
-
 // ── GET /api/locations ────────────────────────────────────────────────────────
 
 describe('GET /api/locations', () => {
@@ -253,7 +233,6 @@ describe('GET /api/locations — happy path', () => {
 			{ id: 'loc-2', accountId: 'acc-1', name: 'Store B', status: 'draft' }
 		];
 
-		// First select returns rows, second returns count
 		let callCount = 0;
 		const selectChain = {
 			from: () => ({
@@ -263,7 +242,6 @@ describe('GET /api/locations — happy path', () => {
 							offset: async () => mockLocations
 						})
 					}),
-					// for count select (no orderBy)
 					then: undefined
 				})
 			})
@@ -275,7 +253,6 @@ describe('GET /api/locations — happy path', () => {
 		};
 		mockSelect.mockImplementation(() => {
 			callCount++;
-			// Promise.all calls select twice: rows then count
 			return callCount % 2 !== 0 ? selectChain : countChain;
 		});
 
@@ -330,7 +307,6 @@ describe('GET /api/locations/[id] — happy path', () => {
 		mockSelect.mockImplementation(() => {
 			callCount++;
 			if (callCount === 1) {
-				// getOwnedLocation
 				return {
 					from: () => ({
 						where: () => ({
@@ -339,7 +315,6 @@ describe('GET /api/locations/[id] — happy path', () => {
 					})
 				};
 			}
-			// platform listings
 			return {
 				from: () => ({
 					where: async () => mockListings
@@ -367,16 +342,12 @@ describe('PATCH /api/locations/[id] — happy path', () => {
 		const existing = { id: 'loc-1', accountId: 'acc-1', name: 'Old Name', status: 'active' };
 		const updated = { ...existing, name: 'New Name' };
 
-		let selectCount = 0;
-		mockSelect.mockImplementation(() => {
-			selectCount++;
-			return {
-				from: () => ({
-					where: () => ({
-						limit: async () => [existing]
-					})
+		mockSelect.mockReturnValue({
+			from: () => ({
+				where: () => ({
+					limit: async () => [existing]
 				})
-			};
+			})
 		});
 
 		mockUpdate.mockReturnValue({

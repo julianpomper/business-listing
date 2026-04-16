@@ -16,6 +16,8 @@ import type {
 	AdapterListedLocation,
 	AdapterCredentials,
 	AdapterReview,
+	AdapterMedia,
+	MediaUploadResult,
 	OAuthTokens,
 	SyncResult,
 	ReviewReplyResult
@@ -86,7 +88,12 @@ export class FacebookAdapter implements PlatformAdapter {
 			code
 		});
 
-		const resp = await fetch(`${FB_TOKEN_URL}?${params}`);
+		// Use POST with form body to avoid sensitive values (client_secret, code) in URL
+		const resp = await fetch(FB_TOKEN_URL, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: params.toString()
+		});
 		if (!resp.ok) {
 			const err = await resp.text();
 			throw new Error(`Facebook token exchange failed: ${resp.status} ${err}`);
@@ -102,16 +109,21 @@ export class FacebookAdapter implements PlatformAdapter {
 			fb_exchange_token: data.access_token
 		});
 
-		const llResp = await fetch(`${FB_TOKEN_URL}?${longLivedParams}`);
+		// POST form body to avoid access token and client_secret in URL
+		const llResp = await fetch(FB_TOKEN_URL, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: longLivedParams.toString()
+		});
 		const llData = llResp.ok ? await llResp.json() : data;
 
 		// Get the user's managed pages
 		let externalAccountId: string | undefined;
 		let externalAccountName: string | undefined;
 		try {
-			const pagesResp = await fetch(
-				`${GRAPH_BASE}/me/accounts?access_token=${llData.access_token}&fields=id,name`
-			);
+			const pagesResp = await fetch(`${GRAPH_BASE}/me/accounts?fields=id,name`, {
+				headers: { Authorization: `Bearer ${llData.access_token}` }
+			});
 			if (pagesResp.ok) {
 				const pagesData = await pagesResp.json();
 				const firstPage = pagesData.data?.[0];
@@ -233,9 +245,9 @@ export class FacebookAdapter implements PlatformAdapter {
 
 		try {
 			const fields = 'id,name,about,phone,website,location,hours,category_list';
-			const resp = await fetch(
-				`${GRAPH_BASE}/${externalId}?fields=${fields}&access_token=${accessToken}`
-			);
+			const resp = await fetch(`${GRAPH_BASE}/${externalId}?fields=${fields}`, {
+				headers: { Authorization: `Bearer ${accessToken}` }
+			});
 			if (!resp.ok) return null;
 
 			const data = await resp.json();
@@ -252,9 +264,9 @@ export class FacebookAdapter implements PlatformAdapter {
 		userAccessToken: string
 	): Promise<string | null> {
 		try {
-			const resp = await fetch(
-				`${GRAPH_BASE}/me/accounts?access_token=${userAccessToken}&fields=id,access_token`
-			);
+			const resp = await fetch(`${GRAPH_BASE}/me/accounts?fields=id,access_token`, {
+				headers: { Authorization: `Bearer ${userAccessToken}` }
+			});
 			if (!resp.ok) return null;
 			const data = await resp.json();
 			const page = data.data?.find((p: { id: string }) => p.id === pageId);
@@ -303,10 +315,11 @@ export class FacebookAdapter implements PlatformAdapter {
 			// Facebook ratings: GET /{page-id}/ratings
 			const params = new URLSearchParams({
 				fields: 'reviewer{name,pic},rating,review_text,has_rating,has_review,created_time,open_graph_story',
-				access_token: accessToken,
 				limit: '50'
 			});
-			const resp = await fetch(`${GRAPH_BASE}/${externalId}/ratings?${params}`);
+			const resp = await fetch(`${GRAPH_BASE}/${externalId}/ratings?${params}`, {
+				headers: { Authorization: `Bearer ${accessToken}` }
+			});
 			if (!resp.ok) return [];
 
 			const data = await resp.json();
@@ -341,8 +354,11 @@ export class FacebookAdapter implements PlatformAdapter {
 			// Post a comment on the review's story
 			const resp = await fetch(`${GRAPH_BASE}/${reviewExternalId}/comments`, {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ message: replyText, access_token: accessToken })
+				headers: {
+					'Content-Type': 'application/json',
+					Authorization: `Bearer ${accessToken}`
+				},
+				body: JSON.stringify({ message: replyText })
 			});
 			if (!resp.ok) {
 				const err = await resp.json().catch(() => ({ message: resp.statusText }));
@@ -367,13 +383,14 @@ export class FacebookAdapter implements PlatformAdapter {
 		const accountId = externalAccountId ?? 'me';
 		const fields = 'id,name,about,phone,website,location';
 		const results: AdapterListedLocation[] = [];
+		const authHeaders = { Authorization: `Bearer ${accessToken}` };
 
 		let url: string | null =
-			`${GRAPH_BASE}/${accountId}/accounts?fields=${fields}&limit=100&access_token=${accessToken}`;
+			`${GRAPH_BASE}/${accountId}/accounts?fields=${fields}&limit=100`;
 
 		while (url) {
 			try {
-				const response: Response = await fetch(url);
+				const response: Response = await fetch(url, { headers: authHeaders });
 				if (!response.ok) break;
 
 				const body: Record<string, unknown> = await response.json();
@@ -389,13 +406,67 @@ export class FacebookAdapter implements PlatformAdapter {
 					}
 				}
 				const paging = body.paging as Record<string, string> | undefined;
-				url = paging?.next ?? null;
+				const nextUrl = paging?.next ?? null;
+				// Strip any access_token Facebook embeds in pagination URLs — we use Authorization header
+				if (nextUrl) {
+					const parsed = new URL(nextUrl);
+					parsed.searchParams.delete('access_token');
+					url = parsed.toString();
+				} else {
+					url = null;
+				}
 			} catch {
 				break;
 			}
 		}
 
 		return results;
+	}
+
+	/**
+	 * Upload a photo to a Facebook Page via the Graph API photos endpoint.
+	 * Docs: https://developers.facebook.com/docs/graph-api/reference/photo
+	 *
+	 * Facebook accepts a URL reference (url parameter) or binary upload.
+	 * We pass the presigned MinIO URL for simplicity (no binary proxy needed).
+	 */
+	async uploadMedia(
+		externalId: string,
+		media: AdapterMedia,
+		credentials: AdapterCredentials
+	): Promise<MediaUploadResult> {
+		if (!credentials.accessToken) {
+			return { success: false, error: 'No access token available' };
+		}
+
+		try {
+			const params = new URLSearchParams({
+				url: media.sourceUrl,
+				published: 'true'
+			});
+			if (media.altText) params.set('message', media.altText);
+
+			const response = await fetch(`${GRAPH_BASE}/${externalId}/photos`, {
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${credentials.accessToken}`,
+					'Content-Type': 'application/x-www-form-urlencoded'
+				},
+				body: params.toString()
+			});
+
+			if (!response.ok) {
+				const errorText = await response.text();
+				console.error('[facebook] uploadMedia error:', errorText);
+				return { success: false, error: `Graph API error ${response.status}` };
+			}
+
+			const data = await response.json() as { id?: string };
+			return { success: true, externalId: data.id };
+		} catch (err) {
+			console.error('[facebook] uploadMedia network error:', err);
+			return { success: false, error: 'Network error uploading media' };
+		}
 	}
 
 	private fbPageToLocation(data: Record<string, unknown>): AdapterLocation {

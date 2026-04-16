@@ -9,12 +9,14 @@
 import type { Job } from 'bullmq';
 import type { SyncJobData } from './queues.js';
 import { db } from '$lib/server/db.js';
-import { syncQueue } from '$lib/server/db/schema/index.js';
+import { syncQueue, media } from '$lib/server/db/schema/index.js';
 import { platformConnections } from '$lib/server/db/schema/platform_connections.js';
+import { platformListings } from '$lib/server/db/schema/platform_listings.js';
 import { locations } from '$lib/server/db/schema/locations.js';
 import { eq, and } from 'drizzle-orm';
 import { getAdapter } from '$lib/server/adapters/registry.js';
 import { decryptToken } from '$lib/server/crypto.js';
+import { getPresignedUrl } from '$lib/server/minio.js';
 import type { AdapterCredentials, AdapterLocation, Platform } from '$lib/server/adapters/types.js';
 
 // ─── Error types ─────────────────────────────────────────────────────────────
@@ -180,13 +182,70 @@ export async function processSyncJob(job: Job<SyncJobData>): Promise<void> {
 				break;
 
 			case 'hours_update':
-			case 'photo_upload':
-				// These job types fall back to a full upsert for now
+				// Hours update falls back to a full upsert
 				result = await adapter.upsertLocation(adapterLocation, credentials);
 				if (!result.success) {
 					throw new NetworkError(result.error ?? 'Adapter upsert failed');
 				}
 				break;
+
+			case 'photo_upload': {
+				// photo_upload requires meta.mediaId to look up the media row
+				const mediaId = job.data.meta?.mediaId as string | undefined;
+				if (!mediaId) {
+					throw new ValidationError('photo_upload requires meta.mediaId');
+				}
+
+				// Load the platform listing to get externalId
+				const [listing] = await db
+					.select({ externalId: platformListings.externalId })
+					.from(platformListings)
+					.where(
+						and(
+							eq(platformListings.locationId, locationId),
+							eq(platformListings.platform, platform as Platform)
+						)
+					)
+					.limit(1);
+
+				if (!listing?.externalId) {
+					throw new ValidationError(`No ${platform} listing found for location ${locationId}`);
+				}
+
+				// Load the media row
+				const [mediaRow] = await db
+					.select()
+					.from(media)
+					.where(eq(media.id, mediaId))
+					.limit(1);
+
+				if (!mediaRow) {
+					throw new ValidationError(`Media ${mediaId} not found`);
+				}
+
+				if (!adapter.uploadMedia) {
+					// Platform doesn't support photo upload — mark as completed anyway
+					break;
+				}
+
+				// Generate a short-lived presigned URL (15 min) for the platform to fetch
+				const sourceUrl = await getPresignedUrl(mediaRow.objectKey, 900);
+
+				const mediaResult = await adapter.uploadMedia(
+					listing.externalId,
+					{
+						sourceUrl,
+						type: (mediaRow.type as 'photo' | 'logo' | 'cover') ?? 'photo',
+						altText: mediaRow.altText
+					},
+					credentials
+				);
+
+				if (!mediaResult.success) {
+					throw new NetworkError(mediaResult.error ?? 'Media upload failed');
+				}
+				break;
+			}
 
 			default:
 				throw new ValidationError(`Unknown job type: ${job.name}`);

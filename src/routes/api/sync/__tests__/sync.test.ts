@@ -46,6 +46,15 @@ vi.mock('$lib/server/db/schema/index.js', () => ({
 		payload: 'payload',
 		errorStack: 'errorStack',
 		createdAt: 'createdAt'
+	},
+	media: {
+		id: 'id',
+		locationId: 'locationId',
+		accountId: 'accountId',
+		objectKey: 'objectKey',
+		type: 'type',
+		altText: 'altText',
+		status: 'status'
 	}
 }));
 
@@ -69,6 +78,16 @@ vi.mock('$lib/server/db/schema/locations.js', () => ({
 		timezone: 'timezone',
 		isServiceAreaBusiness: 'isServiceAreaBusiness',
 		googlePlaceId: 'googlePlaceId'
+	}
+}));
+
+vi.mock('$lib/server/db/schema/platform_listings.js', () => ({
+	platformListings: {
+		id: 'id',
+		locationId: 'locationId',
+		platform: 'platform',
+		externalId: 'externalId',
+		status: 'status'
 	}
 }));
 
@@ -117,6 +136,10 @@ vi.mock('$lib/server/adapters/registry.js', () => ({
 
 vi.mock('$lib/server/crypto.js', () => ({
 	decryptToken: async (enc: string) => `decrypted:${enc}`
+}));
+
+vi.mock('$lib/server/minio.js', () => ({
+	getPresignedUrl: vi.fn().mockResolvedValue('https://minio/presigned/photo.jpg')
 }));
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -719,21 +742,66 @@ describe('processSyncJob', () => {
 		expect(mockUpsertLocation).toHaveBeenCalledOnce();
 	});
 
-	it('calls upsertLocation for hours_update and photo_upload (fallback)', async () => {
-		for (const jobType of ['hours_update', 'photo_upload'] as const) {
-			vi.resetAllMocks();
-			process.env.ENCRYPTION_KEY = 'test-key';
-			mockGetAdapter.mockReturnValue({
-				upsertLocation: mockUpsertLocation,
-				deleteLocation: mockDeleteLocation
-			});
-			mockDbForJob(fakeLocation, fakeConnection);
-			mockUpsertLocation.mockResolvedValueOnce({ success: true });
+	it('calls upsertLocation for hours_update (fallback)', async () => {
+		vi.resetAllMocks();
+		process.env.ENCRYPTION_KEY = 'test-key';
+		mockGetAdapter.mockReturnValue({
+			upsertLocation: mockUpsertLocation,
+			deleteLocation: mockDeleteLocation
+		});
+		mockDbForJob(fakeLocation, fakeConnection);
+		mockUpsertLocation.mockResolvedValueOnce({ success: true });
 
-			const { processSyncJob } = await import('$lib/server/queue/processor.js');
-			await processSyncJob(makeJob({ name: jobType }) as never);
-			expect(mockUpsertLocation).toHaveBeenCalledOnce();
-		}
+		const { processSyncJob } = await import('$lib/server/queue/processor.js');
+		await processSyncJob(makeJob({ name: 'hours_update' }) as never);
+		expect(mockUpsertLocation).toHaveBeenCalledOnce();
+	});
+
+	it('throws ValidationError for photo_upload without meta.mediaId', async () => {
+		mockDbForJob(fakeLocation, fakeConnection);
+		mockGetAdapter.mockReturnValue({
+			upsertLocation: mockUpsertLocation,
+			uploadMedia: vi.fn()
+		});
+
+		const { processSyncJob, ValidationError } = await import('$lib/server/queue/processor.js');
+		await expect(
+			processSyncJob(makeJob({ name: 'photo_upload' }) as never)
+		).rejects.toBeInstanceOf(ValidationError);
+	});
+
+	it('calls uploadMedia for photo_upload when adapter supports it', async () => {
+		vi.resetAllMocks();
+		process.env.ENCRYPTION_KEY = 'test-key';
+
+		const mockUploadMedia = vi.fn().mockResolvedValue({ success: true, externalId: 'media-ext-1' });
+		mockGetAdapter.mockReturnValue({
+			upsertLocation: mockUpsertLocation,
+			uploadMedia: mockUploadMedia
+		});
+
+		const fakeListing = { externalId: 'gbp/location-1' };
+		const fakeMediaRow = { id: 'm-1', objectKey: 'accounts/acc-1/loc-1/photo.jpg', type: 'photo', altText: 'Cafe front' };
+
+		// Mocks: update(active), location, connection, platformListing, media, update(complete)
+		mockUpdate.mockReturnValue({ set: () => ({ where: async () => [] }) });
+		mockSelect
+			.mockReturnValueOnce({ from: () => ({ where: async () => [fakeLocation] }) })
+			.mockReturnValueOnce({ from: () => ({ where: async () => [fakeConnection] }) })
+			// platformListings select with .limit(1)
+			.mockReturnValueOnce({ from: () => ({ where: () => ({ limit: async () => [fakeListing] }) }) })
+			// media select with .limit(1)
+			.mockReturnValueOnce({ from: () => ({ where: () => ({ limit: async () => [fakeMediaRow] }) }) });
+
+		const { processSyncJob } = await import('$lib/server/queue/processor.js');
+		await processSyncJob(
+			makeJob({
+				name: 'photo_upload',
+				data: { locationId: 'loc-1', platform: 'google', syncQueueId: 'sq-1', meta: { mediaId: 'm-1' } }
+			}) as never
+		);
+
+		expect(mockUploadMedia).toHaveBeenCalledOnce();
 	});
 
 	it('calls deleteLocation for delete_listing with meta.externalId', async () => {

@@ -71,6 +71,22 @@ export interface ReviewReplyResult {
 	error?: string;
 }
 
+/** A media item to push to a platform */
+export interface AdapterMedia {
+	/** Pre-signed URL the platform can fetch the image from */
+	sourceUrl: string;
+	/** Photo category on the platform */
+	type: 'photo' | 'logo' | 'cover';
+	altText?: string | null;
+}
+
+export interface MediaUploadResult {
+	success: boolean;
+	/** Platform-native media ID (for future deletion / re-ordering) */
+	externalId?: string;
+	error?: string;
+}
+
 export interface OAuthTokens {
 	accessToken: string;
 	refreshToken?: string;
@@ -148,4 +164,14 @@ export interface PlatformAdapter {
 	 * Optional — adapters that don't support listing should omit this method.
 	 */
 	listLocations?(credentials: AdapterCredentials): Promise<AdapterListedLocation[]>;
+
+	/**
+	 * Upload a photo to the platform for the given listing.
+	 * Optional — adapters that don't support photo upload omit this method.
+	 */
+	uploadMedia?(
+		externalId: string,
+		media: AdapterMedia,
+		credentials: AdapterCredentials
+	): Promise<MediaUploadResult>;
 }

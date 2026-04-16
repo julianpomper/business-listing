@@ -4,9 +4,10 @@
 	import SyncButton from '$lib/components/SyncButton.svelte';
 	import StarRating from '$lib/components/StarRating.svelte';
 	import Toast from '$lib/components/Toast.svelte';
+	import MediaGallery from '$lib/components/MediaGallery.svelte';
 
 	let { data } = $props();
-	const { location, listings, recentJobs, reviewStats, recentReviews } = $derived(data);
+	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems } = $derived(data);
 
 	let toast = $state<{ message: string; type: 'success' | 'error' } | null>(null);
 	let replyingTo = $state<string | null>(null);
@@ -186,6 +187,13 @@
 					{/if}
 				</dl>
 			</div>
+
+			<!-- Media gallery -->
+			<MediaGallery
+				locationId={location.id}
+				items={mediaItems}
+				onToast={showToast}
+			/>
 
 			<!-- Platform listings -->
 			<div class="bg-white border border-gray-200 rounded-xl p-6">

@@ -1,0 +1,468 @@
+/**
+ * Unit tests for /api/locations/[id]/media routes (EAS-53).
+ *
+ * MinIO and DB calls are mocked — no real infrastructure required.
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { RequestEvent } from '@sveltejs/kit';
+import type { AuthUser } from '$lib/types/auth.js';
+
+// ─── DB mock ──────────────────────────────────────────────────────────────────
+
+const mockSelect = vi.fn();
+const mockInsert = vi.fn();
+const mockDelete = vi.fn();
+
+vi.mock('$lib/server/db.js', () => ({
+	db: {
+		select: mockSelect,
+		insert: mockInsert,
+		delete: mockDelete
+	}
+}));
+
+// ─── Schema mock ──────────────────────────────────────────────────────────────
+
+vi.mock('$lib/server/db/schema/index.js', () => ({
+	locations: { id: 'id', accountId: 'account_id' },
+	media: { id: 'id', locationId: 'location_id', accountId: 'account_id', objectKey: 'object_key', type: 'type' },
+	platformListings: { id: 'id', locationId: 'location_id', platform: 'platform' },
+	syncQueue: { id: 'id', locationId: 'location_id', platform: 'platform', jobType: 'job_type', status: 'status', priority: 'priority' }
+}));
+
+vi.mock('$lib/server/db/schema/sync_queue.js', () => ({
+	syncQueue: { id: 'id', locationId: 'location_id', platform: 'platform', jobType: 'job_type', status: 'status', priority: 'priority' }
+}));
+
+vi.mock('$lib/server/db/schema/platform_listings.js', () => ({
+	platformListings: { id: 'id', locationId: 'location_id', platform: 'platform' }
+}));
+
+// ─── MinIO mock ───────────────────────────────────────────────────────────────
+
+const mockUploadObject = vi.fn();
+const mockGetPresignedUrl = vi.fn();
+const mockDeleteObject = vi.fn();
+
+vi.mock('$lib/server/minio.js', () => ({
+	uploadObject: (...args: unknown[]) => mockUploadObject(...args),
+	getPresignedUrl: (...args: unknown[]) => mockGetPresignedUrl(...args),
+	deleteObject: (...args: unknown[]) => mockDeleteObject(...args)
+}));
+
+// ─── Queue mock ───────────────────────────────────────────────────────────────
+
+const mockEnqueueSyncJob = vi.fn();
+
+vi.mock('$lib/server/queue/queues.js', () => ({
+	enqueueSyncJob: (...args: unknown[]) => mockEnqueueSyncJob(...args)
+}));
+
+// ─── Auth mock ────────────────────────────────────────────────────────────────
+
+vi.mock('$lib/server/api/auth.js', () => ({
+	requireAuth: (event: RequestEvent) => (event as unknown as { locals: { user: AuthUser } }).locals.user
+}));
+
+const mockCheckRateLimit = vi.fn().mockResolvedValue({ allowed: true, remaining: 10, resetInSecs: 3600 });
+
+vi.mock('$lib/server/api/rateLimiter.js', () => ({
+	checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args)
+}));
+
+// ─── drizzle-orm stubs ────────────────────────────────────────────────────────
+
+vi.mock('drizzle-orm', () => ({
+	eq: (a: unknown, b: unknown) => ({ type: 'eq', a, b }),
+	and: (...args: unknown[]) => ({ type: 'and', args }),
+	asc: (col: unknown) => ({ type: 'asc', col })
+}));
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+const adminUser: AuthUser = {
+	id: 'u1',
+	accountId: 'acct-1',
+	keycloakId: 'kc-1',
+	email: 'admin@example.com',
+	name: 'Admin',
+	role: 'admin'
+};
+
+const viewerUser: AuthUser = { ...adminUser, id: 'u2', role: 'viewer', email: 'viewer@example.com' };
+
+function makeEvent(params: Record<string, string>, user: AuthUser = adminUser, overrides: Record<string, unknown> = {}): RequestEvent {
+	return {
+		params,
+		locals: { user },
+		url: new URL('http://localhost'),
+		request: {
+			formData: vi.fn(),
+			...overrides
+		}
+	} as unknown as RequestEvent;
+}
+
+/** Build a chainable DB select mock for a location ownership check */
+function locationChain(found: boolean) {
+	const data = found ? [{ id: 'loc-1' }] : [];
+	return {
+		from: () => ({
+			where: () => ({
+				then: undefined,
+				limit: async () => data
+			})
+		})
+	};
+}
+
+/** Build a chainable DB select that returns data after orderBy */
+function mediaListChain(data: unknown[]) {
+	return {
+		from: () => ({
+			where: () => ({
+				then: undefined,
+				orderBy: async () => data
+			})
+		})
+	};
+}
+
+/** DB insert chain that returns the first provided value */
+function insertChain(row: unknown) {
+	return {
+		values: () => ({
+			returning: async () => [row]
+		})
+	};
+}
+
+/** DB delete chain */
+function deleteChain() {
+	return {
+		where: async () => []
+	};
+}
+
+/** DB select chain with .limit(1) */
+function selectWithLimit(data: unknown[]) {
+	return {
+		from: () => ({
+			where: () => ({
+				then: undefined,
+				limit: async () => data
+			})
+		})
+	};
+}
+
+/** DB select chain returning data immediately (no limit) */
+function selectDirect(data: unknown[]) {
+	return {
+		from: () => ({
+			where: async () => data
+		})
+	};
+}
+
+// ─── Tests ────────────────────────────────────────────────────────────────────
+
+describe('GET /api/locations/[id]/media', () => {
+	beforeEach(() => vi.clearAllMocks());
+
+	it('returns 404 when location not found', async () => {
+		mockSelect.mockReturnValueOnce(locationChain(false));
+		const { GET } = await import('../+server.js');
+		const event = makeEvent({ id: 'loc-1' });
+		let thrown: unknown;
+		try {
+			await GET(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(404);
+	});
+
+	it('returns media list with presigned URLs', async () => {
+		const fakeMedia = [
+			{ id: 'm-1', objectKey: 'accounts/acct-1/locations/loc-1/abc.jpg', type: 'photo', altText: null, fileSizeBytes: 1024, createdAt: new Date(), sortOrder: 0 }
+		];
+
+		mockSelect
+			.mockReturnValueOnce(locationChain(true))
+			.mockReturnValueOnce(mediaListChain(fakeMedia));
+
+		mockGetPresignedUrl.mockResolvedValue('https://minio/presigned/abc.jpg');
+
+		const { GET } = await import('../+server.js');
+		const event = makeEvent({ id: 'loc-1' });
+		const res = await GET(event);
+		const body = await res.json();
+
+		expect(res.status).toBe(200);
+		expect(body.data).toHaveLength(1);
+		expect(body.data[0].url).toBe('https://minio/presigned/abc.jpg');
+	});
+});
+
+describe('POST /api/locations/[id]/media', () => {
+	beforeEach(() => vi.clearAllMocks());
+
+	it('returns 403 when viewer tries to upload', async () => {
+		const { POST } = await import('../+server.js');
+		const event = makeEvent({ id: 'loc-1' }, viewerUser, {
+			formData: vi.fn().mockResolvedValue(new FormData())
+		});
+		let thrown: unknown;
+		try {
+			await POST(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(403);
+	});
+
+	it('returns 400 when no file provided', async () => {
+		mockSelect.mockReturnValueOnce(locationChain(true));
+
+		const formData = new FormData();
+		// No file
+
+		const { POST } = await import('../+server.js');
+		const event = makeEvent({ id: 'loc-1' }, adminUser, {
+			formData: vi.fn().mockResolvedValue(formData)
+		});
+		let thrown: unknown;
+		try {
+			await POST(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(400);
+	});
+
+	it('returns 400 for unsupported content type', async () => {
+		mockSelect.mockReturnValueOnce(locationChain(true));
+
+		const file = new File(['data'], 'test.bmp', { type: 'image/bmp' });
+		const formData = new FormData();
+		formData.append('file', file);
+
+		const { POST } = await import('../+server.js');
+		const event = makeEvent({ id: 'loc-1' }, adminUser, {
+			formData: vi.fn().mockResolvedValue(formData)
+		});
+		let thrown: unknown;
+		try {
+			await POST(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(400);
+	});
+
+	it('uploads file, creates DB record, enqueues sync jobs', async () => {
+		const fakeMedia = { id: 'm-new', objectKey: 'accounts/acct-1/locations/loc-1/uuid.jpg', type: 'photo', altText: null, fileSizeBytes: 512, createdAt: new Date() };
+		const fakeListing = { id: 'pl-1', platform: 'google' };
+		const fakeSyncQueueRow = { id: 'sq-1' };
+
+		mockSelect
+			.mockReturnValueOnce(locationChain(true))
+			// Platform listings
+			.mockReturnValueOnce({ from: () => ({ where: async () => [fakeListing] }) });
+
+		// First insert = media, second = syncQueue row
+		mockInsert
+			.mockReturnValueOnce(insertChain(fakeMedia))
+			.mockReturnValueOnce(insertChain(fakeSyncQueueRow));
+
+		mockUploadObject.mockResolvedValue({
+			objectKey: 'accounts/acct-1/locations/loc-1/uuid.jpg',
+			bucketName: 'listflow-media',
+			etag: 'abc',
+			contentType: 'image/jpeg',
+			fileSizeBytes: 512
+		});
+		mockGetPresignedUrl.mockResolvedValue('https://minio/presigned/uuid.jpg');
+		mockEnqueueSyncJob.mockResolvedValue('job-1');
+
+		const file = new File([new Uint8Array(512)], 'photo.jpg', { type: 'image/jpeg' });
+		const formData = new FormData();
+		formData.append('file', file);
+		formData.append('type', 'photo');
+
+		const { POST } = await import('../+server.js');
+		const event = makeEvent({ id: 'loc-1' }, adminUser, {
+			formData: vi.fn().mockResolvedValue(formData)
+		});
+
+		const res = await POST(event);
+		const body = await res.json();
+
+		expect(res.status).toBe(201);
+		expect(body.data.url).toBe('https://minio/presigned/uuid.jpg');
+		expect(mockUploadObject).toHaveBeenCalledOnce();
+		expect(mockEnqueueSyncJob).toHaveBeenCalledOnce();
+	});
+});
+
+describe('DELETE /api/locations/[id]/media/[mediaId]', () => {
+	beforeEach(() => vi.clearAllMocks());
+
+	it('returns 404 when location not found', async () => {
+		mockSelect.mockReturnValueOnce(locationChain(false));
+		const { DELETE } = await import('../[mediaId]/+server.js');
+		const event = makeEvent({ id: 'loc-1', mediaId: 'm-1' });
+		let thrown: unknown;
+		try {
+			await DELETE(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(404);
+	});
+
+	it('returns 404 when media item not found', async () => {
+		mockSelect
+			.mockReturnValueOnce(locationChain(true))
+			.mockReturnValueOnce(selectWithLimit([])); // no media
+
+		const { DELETE } = await import('../[mediaId]/+server.js');
+		const event = makeEvent({ id: 'loc-1', mediaId: 'missing' });
+		let thrown: unknown;
+		try {
+			await DELETE(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(404);
+	});
+
+	it('deletes from MinIO and DB', async () => {
+		const fakeItem = { id: 'm-1', objectKey: 'accounts/acct-1/locations/loc-1/abc.jpg' };
+
+		mockSelect
+			.mockReturnValueOnce(locationChain(true))
+			.mockReturnValueOnce(selectWithLimit([fakeItem]));
+
+		mockDelete.mockReturnValueOnce(deleteChain());
+		mockDeleteObject.mockResolvedValue(undefined);
+
+		const { DELETE } = await import('../[mediaId]/+server.js');
+		const event = makeEvent({ id: 'loc-1', mediaId: 'm-1' });
+		const res = await DELETE(event);
+		const body = await res.json();
+
+		expect(res.status).toBe(200);
+		expect(body.data.deleted).toBe(true);
+		expect(mockDeleteObject).toHaveBeenCalledWith(fakeItem.objectKey);
+	});
+
+	it('returns 403 when viewer tries to delete', async () => {
+		const { DELETE } = await import('../[mediaId]/+server.js');
+		const event = makeEvent({ id: 'loc-1', mediaId: 'm-1' }, viewerUser);
+		let thrown: unknown;
+		try {
+			await DELETE(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(403);
+	});
+
+	it('DELETE WHERE clause includes accountId guard (defense-in-depth)', async () => {
+		// This test verifies that the DB delete call includes accountId so that
+		// a TOCTOU window cannot delete a different account's media.
+		// BUG: currently the delete only uses eq(media.id, mediaId) — missing accountId.
+		const fakeItem = { id: 'm-1', objectKey: 'accounts/acct-1/locations/loc-1/abc.jpg' };
+
+		mockSelect
+			.mockReturnValueOnce(locationChain(true))
+			.mockReturnValueOnce(selectWithLimit([fakeItem]));
+
+		let capturedWhere: unknown;
+		mockDelete.mockReturnValueOnce({
+			where: (clause: unknown) => {
+				capturedWhere = clause;
+				return Promise.resolve([]);
+			}
+		});
+		mockDeleteObject.mockResolvedValue(undefined);
+
+		const { DELETE } = await import('../[mediaId]/+server.js');
+		const event = makeEvent({ id: 'loc-1', mediaId: 'm-1' });
+		await DELETE(event);
+
+		// The WHERE clause must be a compound AND that includes the accountId
+		// If it is a plain eq (single condition), the accountId guard is absent.
+		const whereObj = capturedWhere as { type?: string; args?: unknown[] };
+		expect(whereObj.type).toBe('and');
+		const args = whereObj.args ?? [];
+		const hasAccountIdGuard = args.some((a) => {
+			const arg = a as { type?: string; b?: unknown };
+			return arg.type === 'eq' && arg.b === 'acct-1';
+		});
+		expect(hasAccountIdGuard).toBe(true);
+	});
+});
+
+describe('POST /api/locations/[id]/media — edge cases', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockCheckRateLimit.mockResolvedValue({ allowed: true, remaining: 10, resetInSecs: 3600 });
+	});
+
+	it('returns 429 when rate limit is exceeded', async () => {
+		mockCheckRateLimit.mockResolvedValue({ allowed: false, remaining: 0, resetInSecs: 3599 });
+
+		const { POST } = await import('../+server.js');
+		const event = makeEvent({ id: 'loc-1' }, adminUser, {
+			formData: vi.fn().mockResolvedValue(new FormData())
+		});
+
+		let thrown: unknown;
+		try {
+			await POST(event);
+		} catch (e) {
+			thrown = e;
+		}
+
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(429);
+	});
+
+	it('returns 400 when file exceeds 10 MB limit', async () => {
+		mockSelect.mockReturnValueOnce(locationChain(true));
+
+		// Create a fake file reporting size > 10 MB (File.size is read-only from metadata)
+		const TEN_MB = 10 * 1024 * 1024;
+		const oversizedFile = new File([new Uint8Array(1)], 'big.jpg', { type: 'image/jpeg' });
+		Object.defineProperty(oversizedFile, 'size', { value: TEN_MB + 1, configurable: true });
+
+		const formData = new FormData();
+		formData.append('file', oversizedFile);
+
+		const { POST } = await import('../+server.js');
+		const event = makeEvent({ id: 'loc-1' }, adminUser, {
+			formData: vi.fn().mockResolvedValue(formData)
+		});
+
+		let thrown: unknown;
+		try {
+			await POST(event);
+		} catch (e) {
+			thrown = e;
+		}
+
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(400);
+	});
+});

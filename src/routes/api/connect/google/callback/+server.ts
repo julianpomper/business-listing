@@ -14,7 +14,7 @@ import { db } from '$lib/server/db.js';
 import { platformConnections } from '$lib/server/db/schema/index.js';
 import { and, eq } from 'drizzle-orm';
 import { getGoogleAdapter } from '$lib/server/adapters/google/index.js';
-import { encryptToken, decryptToken } from '$lib/server/crypto.js';
+import { encryptToken, decryptToken, verifyOAuthState } from '$lib/server/crypto.js';
 
 export async function GET(event: RequestEvent) {
 	const { searchParams } = event.url;
@@ -27,16 +27,12 @@ export async function GET(event: RequestEvent) {
 		redirect(302, '/settings/connections?error=oauth_denied');
 	}
 
-	// Decode state
-	let accountId: string;
-	try {
-		const decoded = JSON.parse(Buffer.from(state, 'base64url').toString());
-		// TODO (EAS-7): verify signed JWT state instead of trusting plain base64
-		accountId = decoded.accountId;
-		if (!accountId) throw new Error('Missing accountId');
-	} catch {
+	// Verify HMAC-signed state (prevents CSRF / forged accountId)
+	const statePayload = verifyOAuthState(state);
+	if (!statePayload || typeof statePayload.accountId !== 'string' || !statePayload.accountId) {
 		redirect(302, '/settings/connections?error=invalid_state');
 	}
+	const accountId = statePayload.accountId as string;
 
 	const adapter = getGoogleAdapter();
 	const redirectUri = `${event.url.origin}/api/connect/google/callback`;
