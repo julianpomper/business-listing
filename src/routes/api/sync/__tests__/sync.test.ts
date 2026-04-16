@@ -111,6 +111,14 @@ vi.mock('drizzle-orm', () => ({
 	desc: (col: unknown) => ({ col, dir: 'desc' })
 }));
 
+// ── Rate limiter mock (Redis-backed) ──────────────────────────────────────────
+
+const mockCheckRateLimit = vi.fn().mockResolvedValue({ allowed: true, remaining: 9, resetInSecs: 60 });
+
+vi.mock('$lib/server/api/rateLimiter.js', () => ({
+	checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args)
+}));
+
 // ── Queue mock (for retry endpoint) ───────────────────────────────────────────
 
 const mockGetJob = vi.fn();
@@ -341,7 +349,31 @@ describe('GET /api/sync/status/[locationId]', () => {
 // ── POST /api/sync/retry/[jobId] ──────────────────────────────────────────────
 
 describe('POST /api/sync/retry/[jobId]', () => {
-	beforeEach(() => vi.resetAllMocks());
+	beforeEach(() => {
+		vi.resetAllMocks();
+		// Default: rate limit allows the request
+		mockCheckRateLimit.mockResolvedValue({ allowed: true, remaining: 9, resetInSecs: 60 });
+	});
+
+	it('returns 429 when Redis-backed rate limit is exceeded', async () => {
+		mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, remaining: 0, resetInSecs: 45 });
+
+		const mod = await import('../retry/[jobId]/+server.js');
+		const event = makeEvent({ user: ownerUser, params: { jobId: 'job-1' } });
+
+		let thrown: unknown;
+		try {
+			await mod.POST(event);
+		} catch (e) {
+			thrown = e;
+		}
+
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(429);
+		expect(mockCheckRateLimit).toHaveBeenCalledWith(
+			expect.objectContaining({ key: `sync-retry:${ownerUser.accountId}`, limit: 10, windowSecs: 60 })
+		);
+	});
 
 	it('returns 401 when unauthenticated', async () => {
 		const mod = await import('../retry/[jobId]/+server.js');
