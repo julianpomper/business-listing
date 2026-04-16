@@ -52,9 +52,13 @@ import { getFacebookAdapter } from './facebook/index.js';
 import { getAppleAdapter } from './apple/index.js';
 import { getBingAdapter } from './bing/index.js';
 import { getYelpAdapter } from './yelp/index.js';
+import { getTripAdvisorAdapter } from './tripadvisor/index.js';
+import { getFoursquareAdapter } from './foursquare/index.js';
 
 registerAdapter('google', () => getGoogleAdapter());
 registerAdapter('facebook', () => getFacebookAdapter());
 registerAdapter('apple', () => getAppleAdapter());
 registerAdapter('bing', () => getBingAdapter());
 registerAdapter('yelp', () => getYelpAdapter());
+registerAdapter('tripadvisor', () => getTripAdvisorAdapter());
+registerAdapter('foursquare', () => getFoursquareAdapter());
