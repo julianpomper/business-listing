@@ -97,6 +97,13 @@ export async function POST(event: RequestEvent) {
 			// non-fatal
 		}
 	}
+	if (connection.apiKeyEncrypted) {
+		try {
+			credentials.apiKey = await decryptToken(connection.apiKeyEncrypted);
+		} catch {
+			// non-fatal — adapter will return empty list if no usable credential
+		}
+	}
 
 	// Fetch listings from platform
 	let listedLocations;
