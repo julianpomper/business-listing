@@ -7,7 +7,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { db } from '$lib/server/db.js';
 import { locations } from '$lib/server/db/schema/index.js';
 import { eq, and, ilike, count, asc } from 'drizzle-orm';
-import { requireAuth } from '$lib/server/api/auth.js';
+import { requireAuth, requireApiKeyScope } from '$lib/server/api/auth.js';
 import { parseBody, parseQuery } from '$lib/server/api/validate.js';
 import { internalError } from '$lib/server/api/errors.js';
 import { CreateLocationSchema, ListLocationsQuerySchema } from '$lib/server/api/schemas.js';
@@ -54,6 +54,7 @@ export async function GET(event: RequestEvent) {
 
 export async function POST(event: RequestEvent) {
 	const user = requireAuth(event);
+	requireApiKeyScope(event, 'locations:write');
 	const body = await parseBody(event.request, CreateLocationSchema);
 
 	try {

@@ -11,7 +11,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { db } from '$lib/server/db.js';
 import { platformConnections } from '$lib/server/db/schema/index.js';
 import { eq } from 'drizzle-orm';
-import { requireAuth } from '$lib/server/api/auth.js';
+import { requireAuth, requireApiKeyScope } from '$lib/server/api/auth.js';
 import { parseBody } from '$lib/server/api/validate.js';
 import { internalError, forbidden } from '$lib/server/api/errors.js';
 import { CreateConnectionSchema } from '$lib/server/api/schemas.js';
@@ -46,6 +46,7 @@ export async function GET(event: RequestEvent) {
 
 export async function POST(event: RequestEvent) {
 	const user = requireAuth(event);
+	requireApiKeyScope(event, 'connections:write');
 
 	// Only owners and admins can add connections
 	if (!['owner', 'admin'].includes(user.role)) throw forbidden();
