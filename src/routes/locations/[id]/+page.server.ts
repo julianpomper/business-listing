@@ -5,6 +5,7 @@ import { eq, and, desc, count, avg, asc } from 'drizzle-orm';
 import { error } from '@sveltejs/kit';
 import type { ServerLoadEvent } from '@sveltejs/kit';
 import { getPresignedUrl } from '$lib/server/minio.js';
+import { getLocationHealth } from '$lib/server/health/index.js';
 
 export const load = async (event: ServerLoadEvent) => {
 	const user = requireAuth(event);
@@ -18,7 +19,7 @@ export const load = async (event: ServerLoadEvent) => {
 
 	if (!location) throw error(404, 'Location not found');
 
-	const [listings, recentJobs, reviewStats, recentReviews, mediaItems] = await Promise.all([
+	const [listings, recentJobs, reviewStats, recentReviews, mediaItems, healthReport] = await Promise.all([
 		db.select().from(platformListings).where(eq(platformListings.locationId, id)),
 		db
 			.select()
@@ -40,7 +41,8 @@ export const load = async (event: ServerLoadEvent) => {
 			.select()
 			.from(media)
 			.where(and(eq(media.locationId, id), eq(media.accountId, user.accountId)))
-			.orderBy(asc(media.sortOrder), asc(media.createdAt))
+			.orderBy(asc(media.sortOrder), asc(media.createdAt)),
+		getLocationHealth(id, user.accountId)
 	]);
 
 	// Attach presigned URLs to media items (1 hour TTL)
@@ -65,6 +67,7 @@ export const load = async (event: ServerLoadEvent) => {
 			avgRating: reviewStats[0]?.avgRating ? Number(reviewStats[0].avgRating).toFixed(1) : null
 		},
 		recentReviews,
-		mediaItems: mediaWithUrls
+		mediaItems: mediaWithUrls,
+		health: healthReport
 	};
 };

@@ -4,7 +4,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestEvent } from '@sveltejs/kit';
 import { db } from '$lib/server/db.js';
-import { apiKeys } from '$lib/server/db/schema/index.js';
+import { apiKeys, auditLogs } from '$lib/server/db/schema/index.js';
 import { eq, and, isNull } from 'drizzle-orm';
 import { requireAuth } from '$lib/server/api/auth.js';
 import { notFound, internalError } from '$lib/server/api/errors.js';
@@ -29,6 +29,19 @@ export async function DELETE(event: RequestEvent) {
 		if (!revoked) {
 			throw notFound('API key');
 		}
+
+		// Audit log: API key revoked
+		db.insert(auditLogs)
+			.values({
+				accountId: user.accountId,
+				userId: user.id,
+				action: 'delete',
+				entityType: 'api_key',
+				entityId: revoked.id,
+				ipAddress: event.request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null,
+				userAgent: event.request.headers.get('user-agent') ?? null
+			})
+			.catch((err) => console.error('[audit] Failed to log api_key revoke:', err));
 
 		return json({ data: { id: revoked.id } });
 	} catch (err) {

@@ -59,7 +59,12 @@ vi.mock('$lib/server/db/schema/index.js', () => ({
 		createdAt: 'ak_createdAt',
 		revokedAt: 'ak_revokedAt',
 		updatedAt: 'ak_updatedAt'
-	}
+	},
+	auditLogs: { id: 'al_id', accountId: 'al_accountId' }
+}));
+
+vi.mock('$lib/server/api/rateLimiter.js', () => ({
+	checkRateLimit: vi.fn().mockResolvedValue({ allowed: true, remaining: 19, resetInSecs: 3600 })
 }));
 
 vi.mock('drizzle-orm', () => ({
@@ -127,7 +132,7 @@ function makeDeleteEvent(user: AuthUser | null, id: string): RequestEvent {
 	return {
 		locals: { user },
 		params: { id },
-		request: { method: 'DELETE' }
+		request: { method: 'DELETE', headers: new Headers() }
 	} as unknown as RequestEvent;
 }
 
@@ -231,6 +236,14 @@ describe('POST /api/api-keys', () => {
 		expect(res.status).toBe(401);
 	});
 
+	it('returns 429 when rate limit is exceeded', async () => {
+		const { checkRateLimit } = await import('$lib/server/api/rateLimiter.js');
+		vi.mocked(checkRateLimit).mockResolvedValueOnce({ allowed: false, remaining: 0, resetInSecs: 3600 });
+		const { POST } = await import('../+server.js');
+		const res = await call(POST, makePostEvent(userA, { name: 'My Key' }));
+		expect(res.status).toBe(429);
+	});
+
 	it('returns 400 for malformed JSON body', async () => {
 		const { POST } = await import('../+server.js');
 		const res = await call(POST, makePostEventBadJson(userA));
@@ -319,7 +332,11 @@ describe('POST /api/api-keys', () => {
 // ─── DELETE /api/api-keys/[id] ────────────────────────────────────────────────
 
 describe('DELETE /api/api-keys/[id]', () => {
-	beforeEach(() => vi.clearAllMocks());
+	beforeEach(() => {
+		vi.resetAllMocks();
+		// Restore stable default so fire-and-forget audit inserts don't throw
+		mockInsert.mockReturnValue(makeChain([]));
+	});
 
 	it('returns 401 for unauthenticated requests', async () => {
 		const { DELETE } = await import('../[id]/+server.js');

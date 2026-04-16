@@ -15,6 +15,10 @@ vi.mock('$lib/server/auth/index.js', () => ({
 	setOidcStateCookie: mockSetOidcStateCookie
 }));
 
+vi.mock('$lib/server/api/rateLimiter.js', () => ({
+	checkRateLimit: vi.fn().mockResolvedValue({ allowed: true, remaining: 29, resetInSecs: 600 })
+}));
+
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 function makeCookies() {
@@ -39,7 +43,8 @@ function makeEvent(overrides: {
 	return {
 		url,
 		cookies: makeCookies(),
-		locals: { user: overrides.user ?? null }
+		locals: { user: overrides.user ?? null },
+		request: { headers: new Headers() }
 	};
 }
 
@@ -50,9 +55,12 @@ describe('GET /login', () => {
 		vi.clearAllMocks();
 		vi.resetModules();
 
-		mockGenerateRandomState.mockReturnValue('random-nonce-123');
+		// First call returns the CSRF state, second call returns the OIDC nonce
+		mockGenerateRandomState
+			.mockReturnValueOnce('csrf-state-123')
+			.mockReturnValueOnce('oidc-nonce-456');
 		mockBuildAuthorizationUrl.mockReturnValue(
-			new URL('http://keycloak.test/auth?state=random-nonce-123')
+			new URL('http://keycloak.test/auth?state=csrf-state-123&nonce=oidc-nonce-456')
 		);
 
 		const mod = await import('../../login/+server.js');
@@ -73,7 +81,7 @@ describe('GET /login', () => {
 		expect((thrown as any).location).toContain('keycloak.test');
 	});
 
-	it('stores an OIDC state cookie before redirecting', async () => {
+	it('stores an OIDC state cookie with separate CSRF and oidcNonce values', async () => {
 		const event = makeEvent({});
 		try {
 			await GET(event);
@@ -81,8 +89,23 @@ describe('GET /login', () => {
 
 		expect(mockSetOidcStateCookie).toHaveBeenCalledOnce();
 		const [, stateArg] = mockSetOidcStateCookie.mock.calls[0];
-		expect(stateArg.nonce).toBe('random-nonce-123');
+		// nonce is the CSRF state; oidcNonce is the separate OIDC nonce
+		expect(stateArg.nonce).toBe('csrf-state-123');
+		expect(stateArg.oidcNonce).toBe('oidc-nonce-456');
 		expect(stateArg.returnTo).toBe('/');
+	});
+
+	it('passes the CSRF state and OIDC nonce to buildAuthorizationUrl', async () => {
+		const event = makeEvent({});
+		try {
+			await GET(event);
+		} catch {}
+
+		expect(mockBuildAuthorizationUrl).toHaveBeenCalledWith(
+			expect.stringContaining('/auth/callback'),
+			'csrf-state-123',
+			'oidc-nonce-456'
+		);
 	});
 
 	it('preserves a safe returnTo path in the state cookie', async () => {

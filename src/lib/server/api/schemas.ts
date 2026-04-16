@@ -16,11 +16,27 @@ export const CreateLocationSchema = z.object({
 	latitude: z.number().min(-90).max(90).optional(),
 	longitude: z.number().min(-180).max(180).optional(),
 	phone: z.string().max(30).optional(),
-	website: z.string().url().optional(),
+	website: z
+		.string()
+		.url()
+		.refine((u) => /^https?:\/\//i.test(u), { message: 'URL must use http or https protocol' })
+		.optional(),
 	email: z.string().email().optional(),
-	facebookUrl: z.string().url().optional(),
-	twitterUrl: z.string().url().optional(),
-	instagramUrl: z.string().url().optional(),
+	facebookUrl: z
+		.string()
+		.url()
+		.refine((u) => /^https?:\/\//i.test(u), { message: 'URL must use http or https protocol' })
+		.optional(),
+	twitterUrl: z
+		.string()
+		.url()
+		.refine((u) => /^https?:\/\//i.test(u), { message: 'URL must use http or https protocol' })
+		.optional(),
+	instagramUrl: z
+		.string()
+		.url()
+		.refine((u) => /^https?:\/\//i.test(u), { message: 'URL must use http or https protocol' })
+		.optional(),
 	storeCode: z.string().max(100).optional(),
 	timezone: z.string().max(100).optional().default('America/New_York'),
 	isServiceAreaBusiness: z.boolean().optional().default(false),
@@ -97,11 +113,6 @@ export type UpdateProfileInput = z.infer<typeof UpdateProfileSchema>;
 
 export const CreateApiKeySchema = z.object({
 	name: z.string().min(1).max(255),
-	scopes: z
-		.array(z.string().min(1).max(100))
-		.min(1)
-		.optional()
-		.default(['*']),
 	expiresAt: z.string().datetime({ offset: true }).optional()
 });
 

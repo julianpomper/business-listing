@@ -1,11 +1,12 @@
 import type { PageServerLoad, Actions } from './$types.js';
 import { fail } from '@sveltejs/kit';
 import { db } from '$lib/server/db.js';
-import { apiKeys } from '$lib/server/db/schema/index.js';
+import { apiKeys, auditLogs } from '$lib/server/db/schema/index.js';
 import { eq, and, isNull, desc } from 'drizzle-orm';
 import { requireAuth } from '$lib/server/auth/guards.js';
 import { generateApiKey } from '$lib/server/api-keys.js';
 import { CreateApiKeySchema } from '$lib/server/api/schemas.js';
+import { checkRateLimit } from '$lib/server/api/rateLimiter.js';
 
 export const load: PageServerLoad = async (event) => {
 	const user = requireAuth(event);
@@ -35,8 +36,18 @@ export const load: PageServerLoad = async (event) => {
 export const actions: Actions = {
 	create: async (event) => {
 		const user = requireAuth(event);
-		const formData = await event.request.formData();
 
+		// Rate limit: max 20 API key creations per account per hour
+		const rl = await checkRateLimit({
+			key: `api-keys:create:${user.accountId}`,
+			limit: 20,
+			windowSecs: 3600
+		});
+		if (!rl.allowed) {
+			return fail(429, { error: 'API key creation limit reached. Try again later.' });
+		}
+
+		const formData = await event.request.formData();
 		const name = formData.get('name') as string;
 		const expiresAt = formData.get('expiresAt') as string | null;
 
@@ -51,14 +62,30 @@ export const actions: Actions = {
 
 		const { key, hash, prefix } = generateApiKey();
 
-		await db.insert(apiKeys).values({
-			accountId: user.accountId,
-			name: parsed.data.name,
-			keyHash: hash,
-			keyPrefix: prefix,
-			scopes: JSON.stringify(parsed.data.scopes),
-			expiresAt: parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null
-		});
+		const [created] = await db
+			.insert(apiKeys)
+			.values({
+				accountId: user.accountId,
+				name: parsed.data.name,
+				keyHash: hash,
+				keyPrefix: prefix,
+				scopes: JSON.stringify(['*']),
+				expiresAt: parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null
+			})
+			.returning({ id: apiKeys.id });
+
+		// Audit log: API key created
+		db.insert(auditLogs)
+			.values({
+				accountId: user.accountId,
+				userId: user.id,
+				action: 'create',
+				entityType: 'api_key',
+				entityId: created.id,
+				ipAddress: event.request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null,
+				userAgent: event.request.headers.get('user-agent') ?? null
+			})
+			.catch((err) => console.error('[audit] Failed to log api_key create:', err));
 
 		// Return the full key once so the page can show it in a modal
 		return { success: true, createdKey: key, createdName: parsed.data.name };
@@ -73,10 +100,28 @@ export const actions: Actions = {
 			return fail(400, { error: 'Missing key id' });
 		}
 
-		await db
+		const [revoked] = await db
 			.update(apiKeys)
 			.set({ revokedAt: new Date(), updatedAt: new Date() })
-			.where(and(eq(apiKeys.id, id), eq(apiKeys.accountId, user.accountId), isNull(apiKeys.revokedAt)));
+			.where(and(eq(apiKeys.id, id), eq(apiKeys.accountId, user.accountId), isNull(apiKeys.revokedAt)))
+			.returning({ id: apiKeys.id });
+
+		if (!revoked) {
+			return fail(404, { error: 'API key not found or already revoked' });
+		}
+
+		// Audit log: API key revoked
+		db.insert(auditLogs)
+			.values({
+				accountId: user.accountId,
+				userId: user.id,
+				action: 'delete',
+				entityType: 'api_key',
+				entityId: id,
+				ipAddress: event.request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null,
+				userAgent: event.request.headers.get('user-agent') ?? null
+			})
+			.catch((err) => console.error('[audit] Failed to log api_key revoke:', err));
 
 		return { success: true };
 	}

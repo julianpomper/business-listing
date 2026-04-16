@@ -2,10 +2,17 @@
 	import type { Location } from '$lib/server/db/schema/locations.js';
 
 	interface Props {
-		location: Location;
+		location: Location & { healthScore?: number; healthGrade?: 'excellent' | 'good' | 'fair' | 'poor' };
 	}
 
 	let { location }: Props = $props();
+
+	const healthGradeConfig = {
+		excellent: { ring: 'stroke-green-500', text: 'text-green-700' },
+		good:      { ring: 'stroke-blue-500',  text: 'text-blue-700' },
+		fair:      { ring: 'stroke-yellow-500', text: 'text-yellow-700' },
+		poor:      { ring: 'stroke-red-500',   text: 'text-red-700' }
+	} as const;
 
 	const statusConfig = {
 		active: 'bg-green-100 text-green-700',
@@ -63,9 +70,29 @@
 			{/if}
 		</div>
 
-		<svg class="w-4 h-4 text-gray-400 group-hover:text-blue-500 transition-colors shrink-0 mt-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-			<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-		</svg>
+		<div class="flex items-center gap-2 shrink-0">
+			{#if location.healthScore !== undefined && location.healthGrade}
+				{@const hc = healthGradeConfig[location.healthGrade]}
+				<div class="relative w-9 h-9" title="Listing health: {location.healthScore}/100">
+					<svg class="w-9 h-9 -rotate-90" viewBox="0 0 36 36">
+						<circle cx="18" cy="18" r="15.9155" fill="none" stroke="#e5e7eb" stroke-width="3.5" />
+						<circle
+							cx="18" cy="18" r="15.9155" fill="none"
+							stroke-width="3.5"
+							stroke-linecap="round"
+							stroke-dasharray="{location.healthScore} {100 - location.healthScore}"
+							class={hc.ring}
+						/>
+					</svg>
+					<span class="absolute inset-0 flex items-center justify-center text-xs font-bold {hc.text}">
+						{location.healthScore}
+					</span>
+				</div>
+			{/if}
+			<svg class="w-4 h-4 text-gray-400 group-hover:text-blue-500 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+				<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+			</svg>
+		</div>
 	</div>
 
 	{#if location.lastSyncedAt}

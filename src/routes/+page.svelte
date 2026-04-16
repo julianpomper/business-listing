@@ -3,7 +3,14 @@
 	import LocationCard from '$lib/components/LocationCard.svelte';
 
 	let { data } = $props();
-	const { stats, recentActivity } = $derived(data);
+	const { stats, recentActivity, healthSummary } = $derived(data);
+
+	const gradeBar = {
+		excellent: 'bg-green-500',
+		good: 'bg-blue-500',
+		fair: 'bg-yellow-400',
+		poor: 'bg-red-500'
+	} as const;
 </script>
 
 <svelte:head>
@@ -48,6 +55,52 @@
 			</svg>
 		</StatsWidget>
 	</div>
+
+	<!-- Listing health overview -->
+	{#if healthSummary.totalLocations > 0}
+		<div class="bg-white border border-gray-200 rounded-xl p-6 mb-6">
+			<div class="flex items-center justify-between mb-4">
+				<div>
+					<h2 class="text-base font-semibold text-gray-900">Listing health</h2>
+					<p class="text-sm text-gray-500 mt-0.5">Average score across {healthSummary.totalLocations} location{healthSummary.totalLocations === 1 ? '' : 's'}</p>
+				</div>
+				<div class="text-3xl font-bold text-gray-900">{healthSummary.averageScore}<span class="text-lg text-gray-400 font-normal">/100</span></div>
+			</div>
+
+			<!-- Grade breakdown bars -->
+			<div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+				{#each [
+					{ grade: 'excellent', label: 'Excellent', count: healthSummary.excellent, color: 'text-green-700 bg-green-50' },
+					{ grade: 'good',      label: 'Good',      count: healthSummary.good,      color: 'text-blue-700 bg-blue-50'  },
+					{ grade: 'fair',      label: 'Fair',      count: healthSummary.fair,      color: 'text-yellow-700 bg-yellow-50' },
+					{ grade: 'poor',      label: 'Poor',      count: healthSummary.poor,      color: 'text-red-700 bg-red-50'    }
+				] as item}
+					<div class="rounded-lg p-3 {item.color}">
+						<div class="text-2xl font-bold">{item.count}</div>
+						<div class="text-xs font-medium mt-0.5">{item.label}</div>
+					</div>
+				{/each}
+			</div>
+
+			<!-- Bottom-scoring locations -->
+			{#if healthSummary.locations.filter((l) => l.score < 65).length > 0}
+				<div class="mt-4 pt-4 border-t border-gray-100">
+					<p class="text-xs font-medium text-gray-500 uppercase tracking-wide mb-2">Needs attention</p>
+					<div class="space-y-2">
+						{#each healthSummary.locations.filter((l) => l.score < 65).slice(0, 5) as loc}
+							<a href="/locations/{loc.id}" class="flex items-center gap-3 hover:bg-gray-50 rounded-lg px-2 py-1 -mx-2 transition-colors">
+								<div class="w-8 h-1.5 bg-gray-100 rounded-full overflow-hidden">
+									<div class="h-full rounded-full {gradeBar[loc.grade]}" style="width: {loc.score}%"></div>
+								</div>
+								<span class="text-sm text-gray-700 flex-1 truncate">{loc.name}</span>
+								<span class="text-xs font-medium text-gray-500 shrink-0">{loc.score}</span>
+							</a>
+						{/each}
+					</div>
+				</div>
+			{/if}
+		</div>
+	{/if}
 
 	<!-- Recent activity + quick actions -->
 	<div class="grid grid-cols-1 lg:grid-cols-3 gap-6">

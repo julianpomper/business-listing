@@ -3,6 +3,7 @@ import { db } from '$lib/server/db.js';
 import { locations, platformListings, syncQueue } from '$lib/server/db/schema/index.js';
 import { eq, and, count, desc } from 'drizzle-orm';
 import type { ServerLoadEvent } from '@sveltejs/kit';
+import { getAccountHealthSummary } from '$lib/server/health/index.js';
 
 export const load = async (event: ServerLoadEvent) => {
 	const user = requireAuth(event);
@@ -13,7 +14,8 @@ export const load = async (event: ServerLoadEvent) => {
 		[{ draft }],
 		syncedListings,
 		errorListings,
-		recentActivity
+		recentActivity,
+		healthSummary
 	] = await Promise.all([
 		db.select({ total: count() }).from(locations).where(eq(locations.accountId, user.accountId)),
 		db
@@ -49,7 +51,8 @@ export const load = async (event: ServerLoadEvent) => {
 			.from(locations)
 			.where(eq(locations.accountId, user.accountId))
 			.orderBy(desc(locations.updatedAt))
-			.limit(5)
+			.limit(5),
+		getAccountHealthSummary(user.accountId)
 	]);
 
 	return {
@@ -60,6 +63,7 @@ export const load = async (event: ServerLoadEvent) => {
 			syncedListings: Number(syncedListings[0]?.total ?? 0),
 			errorListings: Number(errorListings[0]?.total ?? 0)
 		},
-		recentActivity
+		recentActivity,
+		healthSummary
 	};
 };

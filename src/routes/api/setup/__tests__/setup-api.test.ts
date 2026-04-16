@@ -190,12 +190,11 @@ describe('POST /api/setup/keycloak', () => {
 	it('action=create-user rejects password shorter than 8 chars', async () => {
 		mockIsSetupComplete.mockResolvedValue(false);
 		const { POST } = await import('../keycloak/+server.js');
-		const res = await POST({
-			request: makeJsonRequest({ action: 'create-user', email: 'a@b.com', password: 'short', name: 'Admin' })
-		} as any);
-		const body = await res.json();
-		expect(body.ok).toBe(false);
-		expect(body.error).toMatch(/8 characters/);
+		await expect(
+			POST({
+				request: makeJsonRequest({ action: 'create-user', email: 'a@b.com', password: 'short', name: 'Admin' })
+			} as any)
+		).rejects.toMatchObject({ status: 400 });
 	});
 
 	it('action=create-user succeeds and returns keycloakUserId', async () => {
@@ -263,7 +262,7 @@ describe('POST /api/setup/account', () => {
 					orgName: 'Acme',
 					adminEmail: 'a@b.com',
 					adminName: 'Admin',
-					keycloakUserId: 'kc-id'
+					keycloakUserId: 'f47ac10b-58cc-4372-a567-0e02b2c3d479'
 				})
 			} as any)
 		).rejects.toMatchObject({ status: 403 });
@@ -312,7 +311,7 @@ describe('POST /api/setup/account', () => {
 				orgName: 'Acme Corp',
 				adminEmail: 'admin@acme.com',
 				adminName: 'Admin User',
-				keycloakUserId: 'kc-uuid'
+				keycloakUserId: 'f47ac10b-58cc-4372-a567-0e02b2c3d479'
 			})
 		} as any);
 		const body = await res.json();
@@ -323,7 +322,7 @@ describe('POST /api/setup/account', () => {
 			'Acme Corp',
 			'admin@acme.com',
 			'Admin User',
-			'kc-uuid'
+			'f47ac10b-58cc-4372-a567-0e02b2c3d479'
 		);
 	});
 
@@ -336,14 +335,14 @@ describe('POST /api/setup/account', () => {
 				orgName: '  Acme Corp  ',
 				adminEmail: '  admin@acme.com  ',
 				adminName: '  Admin  ',
-				keycloakUserId: '  kc-uuid  '
+				keycloakUserId: '  f47ac10b-58cc-4372-a567-0e02b2c3d479  '
 			})
 		} as any);
 		expect(mockCreateInitialAccount).toHaveBeenCalledWith(
 			'Acme Corp',
 			'admin@acme.com',
 			'Admin',
-			'kc-uuid'
+			'f47ac10b-58cc-4372-a567-0e02b2c3d479'
 		);
 	});
 
@@ -356,7 +355,7 @@ describe('POST /api/setup/account', () => {
 				orgName: 'Acme',
 				adminEmail: 'a@b.com',
 				adminName: 'A',
-				keycloakUserId: 'kc-id'
+				keycloakUserId: 'f47ac10b-58cc-4372-a567-0e02b2c3d479'
 			})
 		} as any);
 		const body = await res.json();

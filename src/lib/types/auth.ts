@@ -20,6 +20,13 @@ export interface AuthUser {
 	email: string;
 	name: string | null;
 	role: UserRole;
+	/**
+	 * API key scopes when the request is authenticated via API key.
+	 * null = authenticated via Keycloak session (full role access).
+	 * ["*"] = full access API key.
+	 * ["read"] / other values = constrained key (route handlers should check).
+	 */
+	apiKeyScopes?: string[] | null;
 }
 
 /**
@@ -53,6 +60,11 @@ export interface KeycloakTokenClaims {
 	jti?: string;
 	/** Session ID (used for logout) */
 	sid?: string;
+	/**
+	 * OIDC nonce — present when a nonce was included in the authorization request.
+	 * Used to bind the token to a specific login session and prevent replay attacks.
+	 */
+	nonce?: string;
 }
 
 /**
@@ -76,6 +88,8 @@ export interface SessionData {
 	accessToken: string;
 	/** Keycloak refresh token (opaque) */
 	refreshToken: string;
+	/** Keycloak id_token — used as id_token_hint in OIDC end-session logout */
+	idToken?: string;
 	/** Unix epoch ms when the access token expires */
 	accessTokenExpiresAt: number;
 	/** Unix epoch ms when the refresh token expires */
@@ -89,8 +103,14 @@ export interface SessionData {
  * to prevent CSRF and track post-login redirect.
  */
 export interface OidcState {
-	/** Random nonce to verify the callback is from the initiated flow */
+	/** Random nonce used as the OAuth `state` parameter for CSRF protection */
 	nonce: string;
+	/**
+	 * Separate OIDC nonce sent in the authorization URL and embedded in the
+	 * returned access/ID token for token replay protection.
+	 * Optional for backward compatibility with existing sessions.
+	 */
+	oidcNonce?: string;
 	/** URL to redirect to after successful login */
 	returnTo: string;
 }

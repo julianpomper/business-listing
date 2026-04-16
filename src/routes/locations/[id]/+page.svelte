@@ -7,7 +7,14 @@
 	import MediaGallery from '$lib/components/MediaGallery.svelte';
 
 	let { data } = $props();
-	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems } = $derived(data);
+	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems, health } = $derived(data);
+
+	const gradeConfig = {
+		excellent: { bar: 'bg-green-500', text: 'text-green-700', bg: 'bg-green-50', label: 'Excellent' },
+		good:      { bar: 'bg-blue-500',  text: 'text-blue-700',  bg: 'bg-blue-50',  label: 'Good' },
+		fair:      { bar: 'bg-yellow-500', text: 'text-yellow-700', bg: 'bg-yellow-50', label: 'Fair' },
+		poor:      { bar: 'bg-red-500',   text: 'text-red-700',   bg: 'bg-red-50',   label: 'Poor' }
+	} as const;
 
 	let toast = $state<{ message: string; type: 'success' | 'error' } | null>(null);
 	let replyingTo = $state<string | null>(null);
@@ -394,6 +401,93 @@
 					{/if}
 				</dl>
 			</div>
+
+			<!-- Listing health score -->
+			{#if health}
+				{@const grade = gradeConfig[health.overall.grade]}
+				<div class="bg-white border border-gray-200 rounded-xl p-6">
+					<h2 class="text-base font-semibold text-gray-900 mb-4">Listing health</h2>
+
+					<!-- Score ring + grade -->
+					<div class="flex items-center gap-4 mb-5">
+						<div class="relative w-16 h-16 shrink-0">
+							<svg class="w-16 h-16 -rotate-90" viewBox="0 0 36 36">
+								<circle cx="18" cy="18" r="15.9155" fill="none" stroke="#e5e7eb" stroke-width="3" />
+								<circle
+									cx="18" cy="18" r="15.9155" fill="none"
+									stroke-width="3"
+									stroke-linecap="round"
+									stroke-dasharray="{health.overall.score} {100 - health.overall.score}"
+									class="{grade.bar.replace('bg-', 'stroke-')}"
+								/>
+							</svg>
+							<span class="absolute inset-0 flex items-center justify-center text-sm font-bold text-gray-900">
+								{health.overall.score}
+							</span>
+						</div>
+						<div>
+							<div class="text-lg font-semibold text-gray-900">{grade.label}</div>
+							<div class="text-xs text-gray-500">{health.overall.score} / {health.overall.maxScore} points</div>
+						</div>
+					</div>
+
+					<!-- Field breakdown -->
+					<div class="space-y-2">
+						{#each health.overall.fields as field}
+							<div class="flex items-center gap-2 text-xs">
+								<div class="w-3 h-3 rounded-full shrink-0 {field.present ? 'bg-green-500' : 'bg-gray-200'}"></div>
+								<span class="flex-1 text-gray-700 {field.present ? '' : 'text-gray-400'}">{field.label}</span>
+								<span class="font-medium {field.present ? 'text-gray-700' : 'text-gray-300'}">
+									+{field.weight}
+								</span>
+							</div>
+						{/each}
+					</div>
+
+					<!-- Missing fields CTA -->
+					{#if health.overall.score < 100}
+						<a
+							href="/locations/{location.id}/edit"
+							class="mt-4 flex items-center justify-center gap-1.5 w-full py-2 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors"
+						>
+							<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+							</svg>
+							Complete listing
+						</a>
+					{/if}
+
+					<!-- Per-platform scores -->
+					{#if health.platforms.length > 0}
+						<div class="mt-5 border-t border-gray-100 pt-4">
+							<div class="text-xs font-medium text-gray-500 uppercase tracking-wide mb-3">By platform</div>
+							<div class="space-y-2">
+								{#each health.platforms as p}
+									{@const pGrade = p.score >= 85 ? 'excellent' : p.score >= 65 ? 'good' : p.score >= 40 ? 'fair' : 'poor'}
+									{@const pConfig = gradeConfig[pGrade]}
+									<div>
+										<div class="flex items-center justify-between text-xs mb-1">
+											<span class="text-gray-700 capitalize">{p.platform}</span>
+											<span class="font-medium {pConfig.text}">{p.score}%</span>
+										</div>
+										<div class="h-1.5 bg-gray-100 rounded-full overflow-hidden">
+											<div
+												class="h-full rounded-full transition-all {pConfig.bar}"
+												style="width: {p.score}%"
+											></div>
+										</div>
+										{#if p.missingRequired.length > 0}
+											<div class="mt-0.5 text-xs text-red-500">
+												Missing: {p.missingRequired.join(', ')}
+											</div>
+										{/if}
+									</div>
+								{/each}
+							</div>
+						</div>
+					{/if}
+				</div>
+			{/if}
 
 			<!-- Sync history -->
 			{#if recentJobs.length > 0}

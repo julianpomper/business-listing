@@ -14,6 +14,10 @@ const mockVerifyAccessToken = vi.fn();
 const mockResolveUserFromClaims = vi.fn();
 const mockSetSessionCookie = vi.fn();
 
+vi.mock('$lib/server/api/rateLimiter.js', () => ({
+	checkRateLimit: vi.fn().mockResolvedValue({ allowed: true, remaining: 19, resetInSecs: 600 })
+}));
+
 vi.mock('$lib/server/auth/index.js', () => {
 	class OidcError extends Error {
 		constructor(
@@ -70,11 +74,12 @@ function makeEvent(overrides: {
 	const url = new URL(`http://localhost/auth/callback?${params.toString()}`);
 	return {
 		url,
-		cookies: makeCookies()
+		cookies: makeCookies(),
+		request: { headers: new Headers() }
 	};
 }
 
-const stubOidcState: OidcState = { nonce: 'abc-nonce', returnTo: '/dashboard' };
+const stubOidcState: OidcState = { nonce: 'abc-nonce', oidcNonce: 'oidc-nonce-xyz', returnTo: '/dashboard' };
 
 const stubTokenResponse = {
 	access_token: 'at.jwt',
@@ -90,6 +95,7 @@ const stubClaims = {
 	sub: 'kc-sub-1',
 	email: 'user@example.com',
 	email_verified: true,
+	nonce: 'oidc-nonce-xyz',
 	iss: 'http://kc.test/realms/r',
 	aud: 'app',
 	exp: Date.now() / 1000 + 300,
@@ -166,6 +172,39 @@ describe('GET /auth/callback', () => {
 	it('returns 400 when OIDC state cookie is absent (CSRF check)', async () => {
 		mockGetOidcStateCookie.mockReturnValue(null);
 		const event = makeEvent({ code: 'auth-code', state: 'abc-nonce' });
+		let thrown: unknown;
+		try {
+			await GET(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect((thrown as any).status).toBe(400);
+	});
+
+	it('returns 400 when the OIDC nonce in the token does not match the stored nonce', async () => {
+		mockGetOidcStateCookie.mockReturnValue(stubOidcState); // oidcNonce: 'oidc-nonce-xyz'
+		mockExchangeCodeForTokens.mockResolvedValue(stubTokenResponse);
+		// Claims carry a different nonce
+		mockVerifyAccessToken.mockResolvedValue({ ...stubClaims, nonce: 'WRONG-NONCE' });
+
+		const event = makeEvent({ code: 'code', state: 'abc-nonce' });
+		let thrown: unknown;
+		try {
+			await GET(event);
+		} catch (e) {
+			thrown = e;
+		}
+		expect((thrown as any).status).toBe(400);
+	});
+
+	it('returns 400 when the OIDC nonce is expected but absent from the token', async () => {
+		mockGetOidcStateCookie.mockReturnValue(stubOidcState); // oidcNonce: 'oidc-nonce-xyz'
+		mockExchangeCodeForTokens.mockResolvedValue(stubTokenResponse);
+		// Claims have no nonce claim at all
+		const { nonce: _n, ...claimsWithoutNonce } = stubClaims;
+		mockVerifyAccessToken.mockResolvedValue(claimsWithoutNonce);
+
+		const event = makeEvent({ code: 'code', state: 'abc-nonce' });
 		let thrown: unknown;
 		try {
 			await GET(event);

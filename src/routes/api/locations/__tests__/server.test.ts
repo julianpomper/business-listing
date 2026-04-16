@@ -75,26 +75,6 @@ function makeEvent(opts: {
 	} as unknown as RequestEvent;
 }
 
-// Build a chainable mock that resolves to a value at the end
-function chainable(resolve: unknown) {
-	const proxy: Record<string, unknown> = {};
-	const handler: ProxyHandler<object> = {
-		get(_t, prop) {
-			if (prop === 'then') return undefined; // not a Promise
-			return () => new Proxy({}, handler);
-		}
-	};
-	// terminal methods that return real values
-	const terminal = new Proxy({}, {
-		get(_t, prop) {
-			// returning will return our data
-			if (prop === 'then') return undefined;
-			return async () => resolve;
-		}
-	});
-	return terminal;
-}
-
 // ── GET /api/locations ────────────────────────────────────────────────────────
 
 describe('GET /api/locations', () => {
@@ -242,39 +222,114 @@ describe('DELETE /api/locations/[id]', () => {
 	});
 });
 
+// ── GET /api/locations — happy path ───────────────────────────────────────────
+
+describe('GET /api/locations — happy path', () => {
+	beforeEach(() => vi.resetAllMocks());
+
+	it('returns paginated location list for authenticated user', async () => {
+		const mockLocations = [
+			{ id: 'loc-1', accountId: 'acc-1', name: 'Store A', status: 'active' },
+			{ id: 'loc-2', accountId: 'acc-1', name: 'Store B', status: 'draft' }
+		];
+
+		let callCount = 0;
+		const selectChain = {
+			from: () => ({
+				where: () => ({
+					orderBy: () => ({
+						limit: () => ({
+							offset: async () => mockLocations
+						})
+					}),
+					then: undefined
+				})
+			})
+		};
+		const countChain = {
+			from: () => ({
+				where: async () => [{ total: 2 }]
+			})
+		};
+		mockSelect.mockImplementation(() => {
+			callCount++;
+			return callCount % 2 !== 0 ? selectChain : countChain;
+		});
+
+		const { GET } = await import('../+server.js');
+		const event = makeEvent({ user: editorUser, searchParams: { page: '1', pageSize: '20' } });
+		const response = await GET(event);
+		const body = await response.json();
+
+		expect(response.status).toBe(200);
+		expect(body.data).toEqual(mockLocations);
+		expect(body.meta.total).toBe(2);
+		expect(body.meta.page).toBe(1);
+	});
+});
+
+// ── POST /api/locations — happy path ──────────────────────────────────────────
+
+describe('POST /api/locations — happy path', () => {
+	beforeEach(() => vi.resetAllMocks());
+
+	it('creates a location and returns 201', async () => {
+		const newLocation = { id: 'loc-new', accountId: 'acc-1', name: 'New Store', status: 'draft' };
+
+		const insertChain = {
+			values: () => ({
+				returning: async () => [newLocation]
+			})
+		};
+		mockInsert.mockReturnValue(insertChain);
+
+		const { POST } = await import('../+server.js');
+		const event = makeEvent({ user: editorUser, body: { name: 'New Store' } });
+		const response = await POST(event);
+		const body = await response.json();
+
+		expect(response.status).toBe(201);
+		expect(body.data).toEqual(newLocation);
+		expect(mockInsert).toHaveBeenCalled();
+	});
+});
+
 // ── GET /api/locations/[id] — happy path ──────────────────────────────────────
 
 describe('GET /api/locations/[id] — happy path', () => {
 	beforeEach(() => vi.resetAllMocks());
 
-	it('returns location with platformListings for the owning account', async () => {
-		const fakeLocation = { id: 'loc-1', accountId: 'acc-1', name: 'HQ' };
-		const fakeListings = [{ id: 'pl-1', locationId: 'loc-1', platform: 'google' }];
+	it('returns location with platform listings', async () => {
+		const mockLocation = { id: 'loc-1', accountId: 'acc-1', name: 'Store A', status: 'active' };
+		const mockListings = [{ id: 'pl-1', locationId: 'loc-1', platform: 'google' }];
 
-		// First call: getOwnedLocation (select + where + limit)
-		mockSelect
-			.mockReturnValueOnce({
-				from: () => ({
-					where: () => ({
-						limit: async () => [fakeLocation]
+		let callCount = 0;
+		mockSelect.mockImplementation(() => {
+			callCount++;
+			if (callCount === 1) {
+				return {
+					from: () => ({
+						where: () => ({
+							limit: async () => [mockLocation]
+						})
 					})
-				})
-			})
-			// Second call: platform_listings select
-			.mockReturnValueOnce({
+				};
+			}
+			return {
 				from: () => ({
-					where: async () => fakeListings
+					where: async () => mockListings
 				})
-			});
+			};
+		});
 
-		const mod = await import('../[id]/+server.js');
+		const { GET } = await import('../[id]/+server.js');
 		const event = makeEvent({ user: editorUser, params: { id: 'loc-1' } });
-		const response = await mod.GET(event);
+		const response = await GET(event);
+		const body = await response.json();
 
 		expect(response.status).toBe(200);
-		const body = await response.json();
 		expect(body.data.id).toBe('loc-1');
-		expect(body.data.platformListings).toEqual(fakeListings);
+		expect(body.data.platformListings).toEqual(mockListings);
 	});
 });
 
@@ -283,12 +338,11 @@ describe('GET /api/locations/[id] — happy path', () => {
 describe('PATCH /api/locations/[id] — happy path', () => {
 	beforeEach(() => vi.resetAllMocks());
 
-	it('returns 200 with updated location for an editor', async () => {
-		const existing = { id: 'loc-1', accountId: 'acc-1', name: 'Old Name' };
-		const updated = { id: 'loc-1', accountId: 'acc-1', name: 'New Name' };
+	it('updates a location and returns the updated record', async () => {
+		const existing = { id: 'loc-1', accountId: 'acc-1', name: 'Old Name', status: 'active' };
+		const updated = { ...existing, name: 'New Name' };
 
-		// getOwnedLocation → finds it
-		mockSelect.mockReturnValueOnce({
+		mockSelect.mockReturnValue({
 			from: () => ({
 				where: () => ({
 					limit: async () => [existing]
@@ -296,8 +350,7 @@ describe('PATCH /api/locations/[id] — happy path', () => {
 			})
 		});
 
-		// update().set().where().returning() → returns updated row
-		mockUpdate.mockReturnValueOnce({
+		mockUpdate.mockReturnValue({
 			set: () => ({
 				where: () => ({
 					returning: async () => [updated]
@@ -305,16 +358,16 @@ describe('PATCH /api/locations/[id] — happy path', () => {
 			})
 		});
 
-		const mod = await import('../[id]/+server.js');
+		const { PATCH } = await import('../[id]/+server.js');
 		const event = makeEvent({
 			user: editorUser,
 			params: { id: 'loc-1' },
 			body: { name: 'New Name' }
 		});
-
-		const response = await mod.PATCH(event);
-		expect(response.status).toBe(200);
+		const response = await PATCH(event);
 		const body = await response.json();
+
+		expect(response.status).toBe(200);
 		expect(body.data.name).toBe('New Name');
 	});
 });
@@ -324,11 +377,10 @@ describe('PATCH /api/locations/[id] — happy path', () => {
 describe('DELETE /api/locations/[id] — happy path', () => {
 	beforeEach(() => vi.resetAllMocks());
 
-	it('returns 204 when owner soft-deletes their location', async () => {
-		const existing = { id: 'loc-1', accountId: 'acc-1', name: 'HQ' };
+	it('soft-deletes a location and returns 204', async () => {
+		const existing = { id: 'loc-1', accountId: 'acc-1', name: 'Store A', status: 'active' };
 
-		// getOwnedLocation → finds it
-		mockSelect.mockReturnValueOnce({
+		mockSelect.mockReturnValue({
 			from: () => ({
 				where: () => ({
 					limit: async () => [existing]
@@ -336,95 +388,18 @@ describe('DELETE /api/locations/[id] — happy path', () => {
 			})
 		});
 
-		// update().set().where() → resolves (no return needed for soft delete)
-		mockUpdate.mockReturnValueOnce({
+		mockUpdate.mockReturnValue({
 			set: () => ({
 				where: async () => undefined
 			})
 		});
 
-		const mod = await import('../[id]/+server.js');
 		const ownerUser: AuthUser = { ...editorUser, role: 'owner' };
+		const { DELETE } = await import('../[id]/+server.js');
 		const event = makeEvent({ user: ownerUser, params: { id: 'loc-1' } });
+		const response = await DELETE(event);
 
-		const response = await mod.DELETE(event);
 		expect(response.status).toBe(204);
-	});
-});
-
-// ── GET /api/locations — happy path ───────────────────────────────────────────
-
-describe('GET /api/locations — happy path', () => {
-	beforeEach(() => vi.resetAllMocks());
-
-	it('returns paginated list of locations for the account', async () => {
-		const fakeLocations = [
-			{ id: 'loc-1', accountId: 'acc-1', name: 'Alpha' },
-			{ id: 'loc-2', accountId: 'acc-1', name: 'Beta' }
-		];
-
-		// First call returns rows, second returns count
-		mockSelect
-			.mockReturnValueOnce({
-				from: () => ({
-					where: () => ({
-						orderBy: () => ({
-							limit: () => ({
-								offset: async () => fakeLocations
-							})
-						})
-					})
-				})
-			})
-			.mockReturnValueOnce({
-				from: () => ({
-					where: async () => [{ total: 2 }]
-				})
-			});
-
-		const mod = await import('../+server.js');
-		const event = makeEvent({ user: editorUser, searchParams: { page: '1', pageSize: '20' } });
-
-		const response = await mod.GET(event);
-		expect(response.status).toBe(200);
-		const body = await response.json();
-		expect(body.data).toHaveLength(2);
-		expect(body.meta.total).toBe(2);
-	});
-});
-
-// ── POST /api/locations — happy path ──────────────────────────────────────────
-
-describe('POST /api/locations — happy path', () => {
-	beforeEach(() => vi.resetAllMocks());
-
-	it('returns 201 with the created location', async () => {
-		const newLocation = {
-			id: 'loc-new',
-			accountId: 'acc-1',
-			name: 'New Branch',
-			address: '1 Main St',
-			city: 'Springfield',
-			country: 'US'
-		};
-
-		mockInsert.mockReturnValueOnce({
-			values: () => ({
-				returning: async () => [newLocation]
-			})
-		});
-
-		const mod = await import('../+server.js');
-		const event = makeEvent({
-			user: editorUser,
-			body: { name: 'New Branch', address: '1 Main St', city: 'Springfield', country: 'US' }
-		});
-
-		const response = await mod.POST(event);
-		expect(response.status).toBe(201);
-		const body = await response.json();
-		expect(body.data.name).toBe('New Branch');
-		expect(body.data.accountId).toBe('acc-1');
 	});
 });
 
