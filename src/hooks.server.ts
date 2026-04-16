@@ -3,8 +3,10 @@
  *
  * Responsibilities:
  * 1. Check if initial setup is complete; redirect to /setup if not.
- * 2. Read the session cookie and verify the Keycloak access token (JWT + JWKS).
- * 3. If the access token is expired, attempt a silent refresh using the refresh token.
+ * 2. If the Authorization header carries a listify_ API key, validate it
+ *    against the database and populate locals.user (API key auth path).
+ * 3. Otherwise, read the session cookie and verify the Keycloak access token
+ *    (JWT + JWKS), with silent refresh on expiry.
  * 4. Populate `event.locals.user` with the authenticated user (or null).
  * 5. Update the session cookie with refreshed tokens when applicable.
  */
@@ -23,6 +25,10 @@ import {
 } from '$lib/server/auth/index.js';
 import type { SessionData } from '$lib/types/auth.js';
 import { isSetupComplete } from '$lib/server/setup.js';
+import { isApiKeyFormat, hashApiKey } from '$lib/server/api-keys.js';
+import { db } from '$lib/server/db.js';
+import { apiKeys, users } from '$lib/server/db/schema/index.js';
+import { eq, and, isNull, or, gte } from 'drizzle-orm';
 
 /** Paths that are always accessible regardless of setup state. */
 const SETUP_BYPASS_PREFIXES = ['/setup', '/api/setup'];
@@ -42,14 +48,90 @@ export const handle: Handle = async ({ event, resolve }) => {
 		}
 	}
 
-	const session = getSessionCookie(event.cookies);
+	// ── API key auth path (Bearer listify_...) ──
+	const authHeader = event.request.headers.get('authorization') ?? '';
+	if (authHeader.startsWith('Bearer ')) {
+		const token = authHeader.slice(7);
+		if (isApiKeyFormat(token)) {
+			await hydrateUserFromApiKey(event, token);
+			return resolve(event);
+		}
+	}
 
+	// ── Session cookie / Keycloak JWT auth path ──
+	const session = getSessionCookie(event.cookies);
 	if (session) {
 		await hydrateUserFromSession(event, session);
 	}
 
 	return resolve(event);
 };
+
+/**
+ * Validate an API key against the database and populate locals.user.
+ * Silently does nothing (leaves user null) on any failure so the request
+ * continues as anonymous — route guards will emit the appropriate 401.
+ */
+async function hydrateUserFromApiKey(
+	event: Parameters<Handle>[0]['event'],
+	key: string
+): Promise<void> {
+	try {
+		const hash = hashApiKey(key);
+		const now = new Date();
+
+		const row = await db.query.apiKeys.findFirst({
+			where: and(
+				eq(apiKeys.keyHash, hash),
+				isNull(apiKeys.revokedAt),
+				// expiresAt is null (never expires) OR expiresAt > now
+				or(isNull(apiKeys.expiresAt), gte(apiKeys.expiresAt, now))
+			),
+			columns: {
+				id: true,
+				accountId: true,
+				scopes: true
+			}
+		});
+
+		if (!row) return;
+
+		// Load the account owner (first active owner) to get a user context.
+		// For service-to-service calls, we use a synthetic user derived from the
+		// account — scopes are stored on the key itself.
+		const user = await db.query.users.findFirst({
+			where: and(eq(users.accountId, row.accountId), eq(users.isActive, true)),
+			columns: {
+				id: true,
+				accountId: true,
+				keycloakId: true,
+				email: true,
+				name: true,
+				role: true
+			},
+			orderBy: (u, { asc }) => [asc(u.createdAt)]
+		});
+
+		if (!user || !user.keycloakId) return;
+
+		event.locals.user = {
+			id: user.id,
+			accountId: user.accountId,
+			keycloakId: user.keycloakId,
+			email: user.email,
+			name: user.name ?? null,
+			role: user.role
+		};
+
+		// Fire-and-forget last_used_at update
+		db.update(apiKeys)
+			.set({ lastUsedAt: now, updatedAt: now })
+			.where(eq(apiKeys.id, row.id))
+			.catch(() => undefined);
+	} catch (err) {
+		console.error('[auth] API key validation failed:', err);
+	}
+}
 
 /**
  * Attempt to validate the session and populate locals.user.

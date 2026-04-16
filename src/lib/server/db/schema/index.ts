@@ -11,3 +11,4 @@ export * from './platform_listings.js';
 export * from './sync_queue.js';
 export * from './reviews.js';
 export * from './audit_logs.js';
+export * from './api_keys.js';

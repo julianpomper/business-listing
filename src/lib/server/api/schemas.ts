@@ -92,3 +92,17 @@ export type ListUsersQuery = z.infer<typeof ListUsersQuerySchema>;
 export type InviteUserInput = z.infer<typeof InviteUserSchema>;
 export type UpdateUserInput = z.infer<typeof UpdateUserSchema>;
 export type UpdateProfileInput = z.infer<typeof UpdateProfileSchema>;
+
+// ─── API Keys ─────────────────────────────────────────────────────────────────
+
+export const CreateApiKeySchema = z.object({
+	name: z.string().min(1).max(255),
+	scopes: z
+		.array(z.string().min(1).max(100))
+		.min(1)
+		.optional()
+		.default(['*']),
+	expiresAt: z.string().datetime({ offset: true }).optional()
+});
+
+export type CreateApiKeyInput = z.infer<typeof CreateApiKeySchema>;
