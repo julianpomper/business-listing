@@ -10,7 +10,7 @@
  *   lf_oidc_state — Short-lived OIDC state (nonce + returnTo) during login flow
  */
 
-import { createCipheriv, createDecipheriv, randomBytes } from 'crypto';
+import { createCipheriv, createDecipheriv, randomBytes, hkdfSync } from 'crypto';
 import type { Cookies } from '@sveltejs/kit';
 import type { SessionData, OidcState } from '$lib/types/auth.js';
 
@@ -21,13 +21,13 @@ const IV_LENGTH = 12; // 96-bit IV for GCM
 
 function getEncryptionKey(): Buffer {
 	const secret = process.env.SESSION_SECRET;
-	if (!secret || secret.length < 32) {
-		throw new Error(
-			'SESSION_SECRET env var must be set and at least 32 characters for cookie encryption'
-		);
+	if (!secret) {
+		throw new Error('SESSION_SECRET env var must be set for cookie encryption');
 	}
-	// Derive a 32-byte key from the secret (simple truncate/pad — use HKDF in production hardening)
-	return Buffer.from(secret.slice(0, 32), 'utf-8');
+	// Use HKDF-SHA256 to derive a proper 32-byte key regardless of input entropy
+	return Buffer.from(
+		hkdfSync('sha256', Buffer.from(secret, 'utf-8'), 'listflow-session', '', 32)
+	);
 }
 
 function encrypt(plaintext: string): string {

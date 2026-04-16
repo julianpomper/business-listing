@@ -52,9 +52,7 @@ export async function verifyAccessToken(token: string): Promise<KeycloakTokenCla
 	try {
 		const { payload } = await jwtVerify(token, getJwks(), {
 			issuer: config.issuer,
-			// Keycloak access tokens may list the realm URL or client IDs as audience.
-			// We accept any audience and rely on the issuer check for trust.
-			// Specific resource authorisation is handled via realm_access/resource_access claims.
+			audience: config.clientId
 		});
 
 		return payload as unknown as KeycloakTokenClaims;

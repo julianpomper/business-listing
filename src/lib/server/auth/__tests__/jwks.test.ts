@@ -95,7 +95,7 @@ describe('verifyAccessToken', () => {
 		});
 
 		const token = await makeToken(
-			{ sub: 'usr-1', email: 'a@b.com', iss: 'http://kc.test/realms/realm1' },
+			{ sub: 'usr-1', email: 'a@b.com', iss: 'http://kc.test/realms/realm1', aud: 'app' },
 			privateKey,
 			kid
 		);
