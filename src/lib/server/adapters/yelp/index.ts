@@ -242,7 +242,7 @@ export class YelpAdapter implements PlatformAdapter {
 		_credentials: AdapterCredentials
 	): Promise<{ success: boolean; error?: string }> {
 		return {
-			success: true,
+			success: false,
 			error:
 				'Yelp does not support deleting or closing listings via the API. ' +
 				'Manage business status at https://biz.yelp.com'
@@ -336,12 +336,14 @@ export class YelpAdapter implements PlatformAdapter {
 
 			if (!resp.ok) {
 				const err = await resp.json().catch(() => ({ message: resp.statusText }));
-				return { success: false, error: `Yelp review reply failed: ${JSON.stringify(err)}` };
+				console.error('[Yelp] replyToReview error:', err);
+				return { success: false, error: 'Yelp review reply failed' };
 			}
 
 			return { success: true };
 		} catch (err) {
-			return { success: false, error: String(err) };
+			console.error('[Yelp] replyToReview exception:', err);
+			return { success: false, error: 'Yelp review reply failed' };
 		}
 	}
 
@@ -368,12 +370,14 @@ export class YelpAdapter implements PlatformAdapter {
 
 			if (!resp.ok) {
 				const err = await resp.json().catch(() => ({ message: resp.statusText }));
-				return { success: false, error: `Yelp update reply failed: ${JSON.stringify(err)}` };
+				console.error('[Yelp] updateReply error:', err);
+				return { success: false, error: 'Yelp update reply failed' };
 			}
 
 			return { success: true };
 		} catch (err) {
-			return { success: false, error: String(err) };
+			console.error('[Yelp] updateReply exception:', err);
+			return { success: false, error: 'Yelp update reply failed' };
 		}
 	}
 
@@ -398,12 +402,14 @@ export class YelpAdapter implements PlatformAdapter {
 
 			if (!resp.ok) {
 				const err = await resp.json().catch(() => ({ message: resp.statusText }));
-				return { success: false, error: `Yelp delete reply failed: ${JSON.stringify(err)}` };
+				console.error('[Yelp] deleteReply error:', err);
+				return { success: false, error: 'Yelp delete reply failed' };
 			}
 
 			return { success: true };
 		} catch (err) {
-			return { success: false, error: String(err) };
+			console.error('[Yelp] deleteReply exception:', err);
+			return { success: false, error: 'Yelp delete reply failed' };
 		}
 	}
 
@@ -420,6 +426,8 @@ export class YelpAdapter implements PlatformAdapter {
 		const results: AdapterListedLocation[] = [];
 		let offset = 0;
 		const limit = 50;
+		const maxPages = 100;
+		let page = 0;
 
 		do {
 			try {
@@ -447,10 +455,11 @@ export class YelpAdapter implements PlatformAdapter {
 
 				if (businesses.length < limit) break;
 				offset += limit;
+				page++;
 			} catch {
 				break;
 			}
-		} while (true);
+		} while (page < maxPages);
 
 		return results;
 	}

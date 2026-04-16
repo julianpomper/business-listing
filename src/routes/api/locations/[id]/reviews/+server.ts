@@ -140,6 +140,8 @@ export async function POST(event: RequestEvent) {
 			const credentials = {
 				accessToken: connection.accessTokenEncrypted
 					? await decryptToken(connection.accessTokenEncrypted)
+					: connection.apiKeyEncrypted
+					? await decryptToken(connection.apiKeyEncrypted)
 					: undefined,
 				refreshToken: connection.refreshTokenEncrypted
 					? await decryptToken(connection.refreshTokenEncrypted)
