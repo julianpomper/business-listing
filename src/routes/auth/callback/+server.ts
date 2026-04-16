@@ -88,6 +88,7 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 	const session: SessionData = {
 		accessToken: tokens.access_token,
 		refreshToken: tokens.refresh_token,
+		idToken: tokens.id_token,
 		accessTokenExpiresAt: now + tokens.expires_in * 1000,
 		refreshTokenExpiresAt: now + tokens.refresh_expires_in * 1000,
 		sessionState: tokens.session_state
