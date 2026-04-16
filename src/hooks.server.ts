@@ -2,13 +2,14 @@
  * SvelteKit server hooks — run on every request before route handlers.
  *
  * Responsibilities:
- * 1. Read the session cookie and verify the Keycloak access token (JWT + JWKS).
- * 2. If the access token is expired, attempt a silent refresh using the refresh token.
- * 3. Populate `event.locals.user` with the authenticated user (or null).
- * 4. Update the session cookie with refreshed tokens when applicable.
+ * 1. Check if initial setup is complete; redirect to /setup if not.
+ * 2. Read the session cookie and verify the Keycloak access token (JWT + JWKS).
+ * 3. If the access token is expired, attempt a silent refresh using the refresh token.
+ * 4. Populate `event.locals.user` with the authenticated user (or null).
+ * 5. Update the session cookie with refreshed tokens when applicable.
  */
 
-import { type Handle } from '@sveltejs/kit';
+import { type Handle, redirect } from '@sveltejs/kit';
 import {
 	getSessionCookie,
 	setSessionCookie,
@@ -21,10 +22,25 @@ import {
 	OidcError
 } from '$lib/server/auth/index.js';
 import type { SessionData } from '$lib/types/auth.js';
+import { isSetupComplete } from '$lib/server/setup.js';
+
+/** Paths that are always accessible regardless of setup state. */
+const SETUP_BYPASS_PREFIXES = ['/setup', '/api/setup'];
 
 export const handle: Handle = async ({ event, resolve }) => {
 	// Default: no authenticated user
 	event.locals.user = null;
+
+	const pathname = event.url.pathname;
+	const isBypassPath = SETUP_BYPASS_PREFIXES.some((p) => pathname.startsWith(p));
+
+	// ── Setup gate: redirect to /setup if not yet configured ──
+	if (!isBypassPath) {
+		const complete = await isSetupComplete();
+		if (!complete) {
+			throw redirect(302, '/setup');
+		}
+	}
 
 	const session = getSessionCookie(event.cookies);
 
