@@ -42,8 +42,11 @@
 		"vitest": "^4.1.4"
 	},
 	"dependencies": {
+		"@bull-board/api": "^7.0.0",
+		"@bull-board/ui": "^7.0.0",
 		"@tailwindcss/vite": "^4.2.2",
 		"@types/node": "^25.6.0",
+		"bullmq": "^5.74.1",
 		"dotenv": "^17.4.2",
 		"drizzle-orm": "^0.45.2",
 		"jose": "^6.2.2",
