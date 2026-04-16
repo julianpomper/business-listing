@@ -40,6 +40,8 @@ async function getCredentials(accountId: string, platform: string) {
 	return {
 		accessToken: connection.accessTokenEncrypted
 			? await decryptToken(connection.accessTokenEncrypted)
+			: connection.apiKeyEncrypted
+			? await decryptToken(connection.apiKeyEncrypted)
 			: undefined,
 		externalAccountId: connection.externalAccountId
 	};

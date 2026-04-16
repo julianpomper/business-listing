@@ -70,22 +70,36 @@ const DOW_TO_YELP_DAY: Record<number, number> = {
 export class YelpAdapter implements PlatformAdapter {
 	platform = 'yelp' as const;
 
-	private readonly clientId: string;
-	private readonly clientSecret: string;
+	// OAuth credentials — only needed if the Authorization Code flow is used.
+	// Yelp is currently connected as an API-key platform; these are optional.
+	private readonly clientId: string | null;
+	private readonly clientSecret: string | null;
 
 	constructor() {
-		const clientId = process.env.YELP_CLIENT_ID;
-		const clientSecret = process.env.YELP_CLIENT_SECRET;
-		if (!clientId || !clientSecret) {
-			throw new Error('YELP_CLIENT_ID and YELP_CLIENT_SECRET must be set');
-		}
-		this.clientId = clientId;
-		this.clientSecret = clientSecret;
+		this.clientId = process.env.YELP_CLIENT_ID ?? null;
+		this.clientSecret = process.env.YELP_CLIENT_SECRET ?? null;
+	}
+
+	/**
+	 * Return the bearer token for a Yelp API call.
+	 *
+	 * Yelp connections are stored as API keys (`credentials.apiKey`). OAuth-derived
+	 * access tokens are also accepted here for future OAuth flow support.
+	 */
+	private bearerToken(credentials: AdapterCredentials): string | undefined {
+		return credentials.accessToken ?? credentials.apiKey ?? undefined;
 	}
 
 	// ─── OAuth ────────────────────────────────────────────────────────────────
+	//
+	// NOTE: Yelp is currently wired as an API-key platform (see API_KEY_PLATFORMS
+	// in connections/+page.server.ts). The Authorization Code flow below is
+	// implemented for completeness but requires a /api/connect/yelp initiation
+	// route and a /api/connect/yelp/callback route with verifyOAuthState() before
+	// it can be used. Do not add a callback route without CSRF state validation.
 
 	getAuthorizationUrl({ redirectUri, state }: { redirectUri: string; state: string }): string {
+		if (!this.clientId) throw new Error('YELP_CLIENT_ID is required for OAuth flow');
 		const params = new URLSearchParams({
 			response_type: 'code',
 			client_id: this.clientId,
@@ -103,6 +117,10 @@ export class YelpAdapter implements PlatformAdapter {
 		code: string;
 		redirectUri: string;
 	}): Promise<OAuthTokens> {
+		if (!this.clientId || !this.clientSecret) {
+			throw new Error('YELP_CLIENT_ID and YELP_CLIENT_SECRET are required for OAuth flow');
+		}
+
 		const resp = await fetch(YELP_TOKEN_URL, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -116,8 +134,10 @@ export class YelpAdapter implements PlatformAdapter {
 		});
 
 		if (!resp.ok) {
+			// Log the full error server-side; do not surface raw API response to callers.
 			const err = await resp.text();
-			throw new Error(`Yelp token exchange failed: ${resp.status} ${err}`);
+			console.error('[Yelp] token exchange failed:', resp.status, err);
+			throw new Error(`Yelp token exchange failed: ${resp.status}`);
 		}
 
 		const data = await resp.json();
@@ -153,6 +173,10 @@ export class YelpAdapter implements PlatformAdapter {
 	async refreshAccessToken(
 		refreshToken: string
 	): Promise<Pick<OAuthTokens, 'accessToken' | 'expiresAt'>> {
+		if (!this.clientId || !this.clientSecret) {
+			throw new Error('YELP_CLIENT_ID and YELP_CLIENT_SECRET are required for OAuth flow');
+		}
+
 		const resp = await fetch(YELP_TOKEN_URL, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -165,8 +189,10 @@ export class YelpAdapter implements PlatformAdapter {
 		});
 
 		if (!resp.ok) {
+			// Log the full error server-side; do not surface raw API response to callers.
 			const err = await resp.text();
-			throw new Error(`Yelp token refresh failed: ${resp.status} ${err}`);
+			console.error('[Yelp] token refresh failed:', resp.status, err);
+			throw new Error(`Yelp token refresh failed: ${resp.status}`);
 		}
 
 		const data = await resp.json();
@@ -191,10 +217,10 @@ export class YelpAdapter implements PlatformAdapter {
 		location: AdapterLocation,
 		credentials: AdapterCredentials
 	): Promise<SyncResult> {
-		const { accessToken, externalAccountId } = credentials;
-		if (!accessToken) return { success: false, error: 'Missing access token' };
+		const token = this.bearerToken(credentials);
+		if (!token) return { success: false, error: 'Missing Yelp credential' };
 
-		const businessId = externalAccountId ?? this.resolveBusinessId(location);
+		const businessId = credentials.externalAccountId ?? null;
 		if (!businessId) {
 			return {
 				success: false,
@@ -207,16 +233,18 @@ export class YelpAdapter implements PlatformAdapter {
 		try {
 			const resp = await fetch(`${YELP_API_BASE}/businesses/${encodeURIComponent(businessId)}`, {
 				method: 'PUT',
-				headers: this.jsonHeaders(accessToken),
+				headers: this.jsonHeaders(token),
 				body: JSON.stringify(payload)
 			});
 
 			if (!resp.ok) {
+				// Log full error server-side; return a sanitised message to callers.
 				const err = await resp.json().catch(() => ({ message: resp.statusText }));
+				console.error('[Yelp] upsertLocation failed:', resp.status, err);
 				if (resp.status === 429) {
 					return { success: false, error: 'Yelp rate limit exceeded. Retry after a delay.' };
 				}
-				return { success: false, error: `Yelp update failed: ${JSON.stringify(err)}` };
+				return { success: false, error: `Yelp update failed (HTTP ${resp.status})` };
 			}
 
 			const updated = await resp.json();
@@ -229,7 +257,7 @@ export class YelpAdapter implements PlatformAdapter {
 				platformMetadata: { businessId: id }
 			};
 		} catch (err) {
-			return { success: false, error: `Yelp adapter error: ${String(err)}` };
+			return { success: false, error: 'Yelp adapter error: network or parse failure' };
 		}
 	}
 
@@ -242,7 +270,7 @@ export class YelpAdapter implements PlatformAdapter {
 		_credentials: AdapterCredentials
 	): Promise<{ success: boolean; error?: string }> {
 		return {
-			success: true,
+			success: false,
 			error:
 				'Yelp does not support deleting or closing listings via the API. ' +
 				'Manage business status at https://biz.yelp.com'
@@ -253,13 +281,13 @@ export class YelpAdapter implements PlatformAdapter {
 		externalId: string,
 		credentials: AdapterCredentials
 	): Promise<AdapterLocation | null> {
-		const { accessToken } = credentials;
-		if (!accessToken) return null;
+		const token = this.bearerToken(credentials);
+		if (!token) return null;
 
 		try {
 			const resp = await fetch(
 				`${YELP_API_BASE}/businesses/${encodeURIComponent(externalId)}`,
-				{ headers: { Authorization: `Bearer ${accessToken}` } }
+				{ headers: { Authorization: `Bearer ${token}` } }
 			);
 
 			if (!resp.ok) return null;
@@ -281,14 +309,14 @@ export class YelpAdapter implements PlatformAdapter {
 		externalId: string,
 		credentials: AdapterCredentials
 	): Promise<AdapterReview[]> {
-		const { accessToken } = credentials;
-		if (!accessToken) return [];
+		const token = this.bearerToken(credentials);
+		if (!token) return [];
 
 		try {
 			const params = new URLSearchParams({ limit: '20', sort_by: 'yelp_sort' });
 			const resp = await fetch(
 				`${YELP_API_BASE}/businesses/${encodeURIComponent(externalId)}/reviews?${params}`,
-				{ headers: { Authorization: `Bearer ${accessToken}` } }
+				{ headers: { Authorization: `Bearer ${token}` } }
 			);
 
 			if (!resp.ok) return [];
@@ -318,8 +346,9 @@ export class YelpAdapter implements PlatformAdapter {
 		replyText: string,
 		credentials: AdapterCredentials
 	): Promise<ReviewReplyResult> {
-		const { accessToken, externalAccountId } = credentials;
-		if (!accessToken) return { success: false, error: 'Missing access token' };
+		const token = this.bearerToken(credentials);
+		if (!token) return { success: false, error: 'Missing Yelp credential' };
+		const { externalAccountId } = credentials;
 		if (!externalAccountId) {
 			return { success: false, error: 'Yelp business ID required (externalAccountId)' };
 		}
@@ -329,19 +358,21 @@ export class YelpAdapter implements PlatformAdapter {
 				`${YELP_API_BASE}/businesses/${encodeURIComponent(externalAccountId)}/reviews/${encodeURIComponent(reviewExternalId)}/response`,
 				{
 					method: 'POST',
-					headers: this.jsonHeaders(accessToken),
+					headers: this.jsonHeaders(token),
 					body: JSON.stringify({ text: replyText })
 				}
 			);
 
 			if (!resp.ok) {
 				const err = await resp.json().catch(() => ({ message: resp.statusText }));
-				return { success: false, error: `Yelp review reply failed: ${JSON.stringify(err)}` };
+				console.error('[Yelp] replyToReview failed:', resp.status, err);
+				return { success: false, error: `Yelp review reply failed (HTTP ${resp.status})` };
 			}
 
 			return { success: true };
 		} catch (err) {
-			return { success: false, error: String(err) };
+			console.error('[Yelp] replyToReview exception:', err);
+			return { success: false, error: 'Yelp review reply failed: network or parse error' };
 		}
 	}
 
@@ -350,8 +381,9 @@ export class YelpAdapter implements PlatformAdapter {
 		replyText: string,
 		credentials: AdapterCredentials
 	): Promise<ReviewReplyResult> {
-		const { accessToken, externalAccountId } = credentials;
-		if (!accessToken) return { success: false, error: 'Missing access token' };
+		const token = this.bearerToken(credentials);
+		if (!token) return { success: false, error: 'Missing Yelp credential' };
+		const { externalAccountId } = credentials;
 		if (!externalAccountId) {
 			return { success: false, error: 'Yelp business ID required (externalAccountId)' };
 		}
@@ -361,19 +393,21 @@ export class YelpAdapter implements PlatformAdapter {
 				`${YELP_API_BASE}/businesses/${encodeURIComponent(externalAccountId)}/reviews/${encodeURIComponent(reviewExternalId)}/response`,
 				{
 					method: 'PUT',
-					headers: this.jsonHeaders(accessToken),
+					headers: this.jsonHeaders(token),
 					body: JSON.stringify({ text: replyText })
 				}
 			);
 
 			if (!resp.ok) {
 				const err = await resp.json().catch(() => ({ message: resp.statusText }));
-				return { success: false, error: `Yelp update reply failed: ${JSON.stringify(err)}` };
+				console.error('[Yelp] updateReply failed:', resp.status, err);
+				return { success: false, error: `Yelp update reply failed (HTTP ${resp.status})` };
 			}
 
 			return { success: true };
 		} catch (err) {
-			return { success: false, error: String(err) };
+			console.error('[Yelp] updateReply exception:', err);
+			return { success: false, error: 'Yelp update reply failed: network or parse error' };
 		}
 	}
 
@@ -381,8 +415,9 @@ export class YelpAdapter implements PlatformAdapter {
 		reviewExternalId: string,
 		credentials: AdapterCredentials
 	): Promise<ReviewReplyResult> {
-		const { accessToken, externalAccountId } = credentials;
-		if (!accessToken) return { success: false, error: 'Missing access token' };
+		const token = this.bearerToken(credentials);
+		if (!token) return { success: false, error: 'Missing Yelp credential' };
+		const { externalAccountId } = credentials;
 		if (!externalAccountId) {
 			return { success: false, error: 'Yelp business ID required (externalAccountId)' };
 		}
@@ -392,18 +427,20 @@ export class YelpAdapter implements PlatformAdapter {
 				`${YELP_API_BASE}/businesses/${encodeURIComponent(externalAccountId)}/reviews/${encodeURIComponent(reviewExternalId)}/response`,
 				{
 					method: 'DELETE',
-					headers: { Authorization: `Bearer ${accessToken}` }
+					headers: { Authorization: `Bearer ${token}` }
 				}
 			);
 
 			if (!resp.ok) {
 				const err = await resp.json().catch(() => ({ message: resp.statusText }));
-				return { success: false, error: `Yelp delete reply failed: ${JSON.stringify(err)}` };
+				console.error('[Yelp] deleteReply failed:', resp.status, err);
+				return { success: false, error: `Yelp delete reply failed (HTTP ${resp.status})` };
 			}
 
 			return { success: true };
 		} catch (err) {
-			return { success: false, error: String(err) };
+			console.error('[Yelp] deleteReply exception:', err);
+			return { success: false, error: 'Yelp delete reply failed: network or parse error' };
 		}
 	}
 
@@ -414,12 +451,14 @@ export class YelpAdapter implements PlatformAdapter {
 	 * Uses GET /v3/businesses/self/managed with pagination.
 	 */
 	async listLocations(credentials: AdapterCredentials): Promise<AdapterListedLocation[]> {
-		const { accessToken } = credentials;
-		if (!accessToken) return [];
+		const token = this.bearerToken(credentials);
+		if (!token) return [];
 
 		const results: AdapterListedLocation[] = [];
 		let offset = 0;
 		const limit = 50;
+		const maxPages = 100;
+		let page = 0;
 
 		do {
 			try {
@@ -428,7 +467,7 @@ export class YelpAdapter implements PlatformAdapter {
 					offset: String(offset)
 				});
 				const resp = await fetch(`${YELP_API_BASE}/businesses/self/managed?${params}`, {
-					headers: { Authorization: `Bearer ${accessToken}` }
+					headers: { Authorization: `Bearer ${token}` }
 				});
 
 				if (!resp.ok) break;
@@ -447,10 +486,11 @@ export class YelpAdapter implements PlatformAdapter {
 
 				if (businesses.length < limit) break;
 				offset += limit;
+				page++;
 			} catch {
 				break;
 			}
-		} while (true);
+		} while (page < maxPages);
 
 		return results;
 	}
@@ -561,17 +601,6 @@ export class YelpAdapter implements PlatformAdapter {
 	}
 
 	// ─── Private helpers ──────────────────────────────────────────────────────
-
-	/** Resolve a Yelp business ID from the location, if stored in googlePlaceId bridge field. */
-	private resolveBusinessId(location: AdapterLocation): string | null {
-		// The sync worker stores the Yelp business ID (e.g. "my-biz-san-francisco")
-		// in the googlePlaceId field as a temporary bridge until platform_listings is used directly.
-		const ref = location.googlePlaceId;
-		if (ref && !ref.startsWith('accounts/') && !ref.startsWith('ChIJ')) {
-			return ref;
-		}
-		return null;
-	}
 
 	/** Common JSON request headers. */
 	private jsonHeaders(accessToken: string): Record<string, string> {
