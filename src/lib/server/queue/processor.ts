@@ -201,12 +201,14 @@ export async function processSyncJob(job: Job<SyncJobData>): Promise<void> {
 		const isTerminal =
 			err instanceof AuthError || err instanceof ValidationError;
 
+		// Log stack traces server-side only — never persist to DB (data exposure risk)
+		console.error('[sync-worker] job error:', err);
+
 		await db
 			.update(syncQueue)
 			.set({
 				status: isTerminal ? 'failed' : 'pending', // pending = will retry
-				errorMessage: err instanceof Error ? err.message : String(err),
-				errorStack: err instanceof Error ? err.stack : undefined
+				errorMessage: err instanceof Error ? err.message : String(err)
 			})
 			.where(eq(syncQueue.id, syncQueueId));
 
