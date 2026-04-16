@@ -28,3 +28,23 @@ export function requireRole(
 	}
 	return user;
 }
+
+/**
+ * Enforce API key scopes for API-key-authenticated requests.
+ *
+ * - Session-authenticated requests (apiKeyScopes is null/undefined) pass through.
+ * - API keys with scope ["*"] pass through.
+ * - API keys must include the required scope; throws 403 otherwise.
+ *
+ * Call after requireAuth so event.locals.user is guaranteed to exist.
+ */
+export function requireApiKeyScope(event: RequestEvent, scope: string): void {
+	const user = event.locals.user;
+	if (!user) return; // requireAuth should have already thrown — belt-and-suspenders
+	const scopes = user.apiKeyScopes;
+	if (!scopes) return; // session auth — no scope restriction
+	if (scopes.includes('*')) return; // full-access key
+	if (!scopes.includes(scope)) {
+		throw forbidden();
+	}
+}

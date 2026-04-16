@@ -23,8 +23,11 @@ import { enqueueCsvImport } from '$lib/server/queue/queues.js';
 
 const SYNC_THRESHOLD = 200; // rows below this are inserted synchronously
 
+const MAX_CSV_BYTES = 10 * 1024 * 1024; // 10 MB — matches the multipart upload cap
+
 const ConfirmCsvImportSchema = z.object({
-	csvText: z.string().min(1),
+	// Cap matches the file-upload limit so direct JSON POSTs can't bypass it
+	csvText: z.string().min(1).max(MAX_CSV_BYTES),
 	filename: z.string().max(255).optional(),
 	skipDuplicates: z.boolean().optional().default(true)
 });

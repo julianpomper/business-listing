@@ -10,6 +10,31 @@
 import Papa from 'papaparse';
 import type { CreateLocationInput } from '$lib/server/api/schemas.js';
 
+// ─── Security helpers ─────────────────────────────────────────────────────
+
+/**
+ * Sanitise a CSV cell value against formula injection.
+ *
+ * Spreadsheet applications (Excel, Google Sheets, LibreOffice) treat cells
+ * that begin with `=`, `+`, `-`, or `@` as formulas.  If location data is
+ * ever exported back to CSV these cells could execute arbitrary DDE/formula
+ * payloads and exfiltrate data.
+ *
+ * We prefix such values with a single quote, which most spreadsheet tools
+ * interpret as "display as text" and which is invisible in the stored string.
+ * A leading single-quote is harmless in all our schema fields (name, address,
+ * etc.) and preserves the original value for display purposes.
+ */
+const FORMULA_PREFIXES = new Set(['=', '+', '-', '@', '\t', '\r']);
+
+export function sanitizeCsvCell(value: string): string {
+	if (!value) return value;
+	if (FORMULA_PREFIXES.has(value[0])) {
+		return `'${value}`;
+	}
+	return value;
+}
+
 // ─── Column mapping ────────────────────────────────────────────────────────
 
 /**
@@ -153,8 +178,13 @@ export function parseCsv(csvText: string): CsvParseResult {
 		const mapped: CsvRow = {};
 		for (const [header, fieldName] of Object.entries(columnMapping)) {
 			if (fieldName && raw[header] !== undefined) {
-				const val = raw[header].trim();
-				if (val) {
+				const trimmed = raw[header].trim();
+				if (trimmed) {
+					// Only apply formula-injection sanitization to text fields.
+					// Numeric fields (latitude, longitude) must not be prefixed with ' since
+					// that would break parseFloat() downstream.
+					const isNumericField = fieldName === 'latitude' || fieldName === 'longitude';
+					const val = isNumericField ? trimmed : sanitizeCsvCell(trimmed);
 					(mapped as Record<string, string>)[fieldName] = val;
 				}
 			}

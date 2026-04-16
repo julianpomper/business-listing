@@ -7,7 +7,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { db } from '$lib/server/db.js';
 import { apiKeys, auditLogs } from '$lib/server/db/schema/index.js';
 import { eq, and, isNull, desc } from 'drizzle-orm';
-import { requireAuth } from '$lib/server/api/auth.js';
+import { requireAuth, requireApiKeyScope } from '$lib/server/api/auth.js';
 import { internalError, badRequest, tooManyRequests } from '$lib/server/api/errors.js';
 import { CreateApiKeySchema } from '$lib/server/api/schemas.js';
 import { generateApiKey } from '$lib/server/api-keys.js';
@@ -45,6 +45,7 @@ export async function GET(event: RequestEvent) {
 
 export async function POST(event: RequestEvent) {
 	const user = requireAuth(event);
+	requireApiKeyScope(event, 'api-keys:manage');
 
 	// Rate limit: max 20 API key creations per account per hour
 	const rl = await checkRateLimit({

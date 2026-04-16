@@ -8,11 +8,12 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { db } from '$lib/server/db.js';
 import { platformConnections } from '$lib/server/db/schema/index.js';
 import { eq, and } from 'drizzle-orm';
-import { requireAuth } from '$lib/server/api/auth.js';
+import { requireAuth, requireApiKeyScope } from '$lib/server/api/auth.js';
 import { notFound, internalError, forbidden } from '$lib/server/api/errors.js';
 
 export async function DELETE(event: RequestEvent) {
 	const user = requireAuth(event);
+	requireApiKeyScope(event, 'connections:write');
 	const { id } = event.params as { id: string };
 
 	if (!['owner', 'admin'].includes(user.role)) throw forbidden();
