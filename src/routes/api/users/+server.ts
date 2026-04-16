@@ -38,7 +38,6 @@ export async function GET(event: RequestEvent) {
 					name: users.name,
 					role: users.role,
 					isActive: users.isActive,
-					keycloakId: users.keycloakId,
 					lastLoginAt: users.lastLoginAt,
 					createdAt: users.createdAt
 				})

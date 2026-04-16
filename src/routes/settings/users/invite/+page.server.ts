@@ -6,6 +6,7 @@ import { users } from '$lib/server/db/schema/index.js';
 import { eq, and } from 'drizzle-orm';
 import { getKeycloakAdminClient } from '$lib/server/keycloak-admin.js';
 import { InviteUserSchema } from '$lib/server/api/schemas.js';
+import { checkRateLimit } from '$lib/server/api/rateLimiter.js';
 
 export const load = async (event) => {
 	requireRole(event, 'owner', 'admin');
@@ -15,6 +16,17 @@ export const load = async (event) => {
 export const actions: Actions = {
 	invite: async (event) => {
 		const currentUser = requireRole(event, 'owner', 'admin');
+
+		// Rate limit: max 10 invites per account per hour
+		const rl = await checkRateLimit({
+			key: `invite:${currentUser.accountId}`,
+			limit: 10,
+			windowSecs: 3600
+		});
+		if (!rl.allowed) {
+			return fail(429, { errors: { email: ['Invite limit reached. Try again later.'] } });
+		}
+
 		const formData = await event.request.formData();
 
 		const raw = {

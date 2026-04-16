@@ -80,6 +80,15 @@ export interface OAuthTokens {
 	externalAccountName?: string;
 }
 
+/**
+ * A location listing fetched from a platform during an import pull.
+ * Extends AdapterLocation with the platform-native external ID.
+ */
+export interface AdapterListedLocation extends AdapterLocation {
+	/** Platform-native external ID (e.g. "accounts/123/locations/456") */
+	externalId: string;
+}
+
 /** Interface every platform adapter must implement */
 export interface PlatformAdapter {
 	platform: Platform;
@@ -132,4 +141,11 @@ export interface PlatformAdapter {
 		replyText: string,
 		credentials: AdapterCredentials
 	): Promise<ReviewReplyResult>;
+
+	/**
+	 * List all locations available in the connected account on the platform.
+	 * Used by the import-pull feature to fetch existing listings.
+	 * Optional — adapters that don't support listing should omit this method.
+	 */
+	listLocations?(credentials: AdapterCredentials): Promise<AdapterListedLocation[]>;
 }

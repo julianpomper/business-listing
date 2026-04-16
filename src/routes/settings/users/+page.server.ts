@@ -3,7 +3,7 @@ import { fail } from '@sveltejs/kit';
 import { requireRole } from '$lib/server/auth/guards.js';
 import { db } from '$lib/server/db.js';
 import { users } from '$lib/server/db/schema/index.js';
-import { eq, and, asc } from 'drizzle-orm';
+import { eq, and, asc, ne, count } from 'drizzle-orm';
 import { getKeycloakAdminClient } from '$lib/server/keycloak-admin.js';
 import { UpdateUserSchema } from '$lib/server/api/schemas.js';
 
@@ -17,7 +17,6 @@ export const load = async (event) => {
 			name: users.name,
 			role: users.role,
 			isActive: users.isActive,
-			keycloakId: users.keycloakId,
 			lastLoginAt: users.lastLoginAt,
 			createdAt: users.createdAt
 		})
@@ -133,8 +132,20 @@ export const actions: Actions = {
 
 		try {
 			if (target.keycloakId) {
-				const admin = getKeycloakAdminClient();
-				await admin.disableUser(target.keycloakId);
+				// Only disable in Keycloak if the user has no other account memberships.
+				const [{ otherAccounts }] = await db
+					.select({ otherAccounts: count() })
+					.from(users)
+					.where(
+						and(
+							eq(users.keycloakId, target.keycloakId),
+							ne(users.accountId, currentUser.accountId)
+						)
+					);
+				if (Number(otherAccounts) === 0) {
+					const admin = getKeycloakAdminClient();
+					await admin.disableUser(target.keycloakId);
+				}
 			}
 		} catch (err) {
 			console.error('[settings/users removeUser] Keycloak error', err);

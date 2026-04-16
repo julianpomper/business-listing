@@ -3,7 +3,7 @@
  *
  * All sync operations go through the single `sync-queue`.  The job `name`
  * field doubles as the job type: full_sync | partial_update | photo_upload |
- * hours_update | delete_listing.
+ * hours_update | delete_listing | csv_import.
  *
  * Queues are lazily instantiated and cached — safe to import in server-only
  * code (not in client bundles).
@@ -11,6 +11,50 @@
 
 import { Queue } from 'bullmq';
 import { getConnectionOptions } from './connection.js';
+
+// ─── Import queue ────────────────────────────────────────────────────────────
+
+export const IMPORT_QUEUE_NAME = 'import-queue';
+
+export interface CsvImportJobData {
+	/** import_jobs row ID */
+	importJobId: string;
+	accountId: string;
+	/** The CSV text content (kept in job data for small files; large files could use a temp path) */
+	csvText: string;
+	/** Whether to skip rows that are duplicates of existing locations */
+	skipDuplicates: boolean;
+}
+
+let _importQueue: Queue<CsvImportJobData> | null = null;
+
+export function getImportQueue(): Queue<CsvImportJobData> {
+	if (!_importQueue) {
+		_importQueue = new Queue<CsvImportJobData>(IMPORT_QUEUE_NAME, {
+			connection: getConnectionOptions(),
+			defaultJobOptions: {
+				attempts: 3,
+				backoff: { type: 'exponential', delay: 1000 },
+				removeOnComplete: { count: 200 },
+				removeOnFail: { count: 100 }
+			}
+		});
+	}
+	return _importQueue;
+}
+
+export async function resetImportQueue(): Promise<void> {
+	if (_importQueue) {
+		await _importQueue.close();
+		_importQueue = null;
+	}
+}
+
+export async function enqueueCsvImport(data: CsvImportJobData): Promise<string> {
+	const queue = getImportQueue();
+	const job = await queue.add('csv_import', data);
+	return job.id!;
+}
 
 export const SYNC_QUEUE_NAME = 'sync-queue';
 

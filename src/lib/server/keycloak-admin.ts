@@ -181,6 +181,9 @@ export function createKeycloakAdminClient(config: KeycloakAdminClientConfig): Ke
 			if (updates.email !== undefined) {
 				body.email = updates.email;
 				body.username = updates.email;
+				// Require the user to re-verify the new address before it is trusted.
+				body.emailVerified = false;
+				body.requiredActions = ['VERIFY_EMAIL'];
 			}
 			if (updates.firstName !== undefined) body.firstName = updates.firstName;
 			if (updates.lastName !== undefined) body.lastName = updates.lastName;

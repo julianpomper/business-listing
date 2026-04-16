@@ -14,6 +14,7 @@
 import type {
 	PlatformAdapter,
 	AdapterLocation,
+	AdapterListedLocation,
 	AdapterCredentials,
 	AdapterReview,
 	OAuthTokens,
@@ -437,6 +438,70 @@ export class GoogleAdapter implements PlatformAdapter {
 		} catch (err) {
 			return { success: false, error: String(err) };
 		}
+	}
+
+	// ─── Import / Pull ────────────────────────────────────────────────────────
+
+	/**
+	 * List all locations across all accounts connected under this credential.
+	 * Paginates through GBP's location list API.
+	 */
+	async listLocations(credentials: AdapterCredentials): Promise<AdapterListedLocation[]> {
+		const { accessToken, externalAccountId } = credentials;
+		if (!accessToken) return [];
+
+		// Determine which accounts to list. If we have a stored externalAccountId use it;
+		// otherwise fetch the account list.
+		let accountNames: string[] = [];
+		if (externalAccountId) {
+			accountNames = [externalAccountId];
+		} else {
+			try {
+				const resp = await fetch(`${GBP_ACCOUNT_MGMT_URL}/accounts`, {
+					headers: { Authorization: `Bearer ${accessToken}` }
+				});
+				if (resp.ok) {
+					const data = await resp.json();
+					accountNames = (data.accounts ?? []).map((a: Record<string, string>) => a.name);
+				}
+			} catch {
+				return [];
+			}
+		}
+
+		const results: AdapterListedLocation[] = [];
+
+		for (const accountName of accountNames) {
+			let pageToken: string | undefined;
+			do {
+				const url = new URL(`${GBP_INFO_URL}/${accountName}/locations`);
+				url.searchParams.set('readMask', 'name,title,storefrontAddress,phoneNumbers,websiteUri,profile,categories');
+				url.searchParams.set('pageSize', '100');
+				if (pageToken) url.searchParams.set('pageToken', pageToken);
+
+				try {
+					const resp = await fetch(url.toString(), {
+						headers: { Authorization: `Bearer ${accessToken}` }
+					});
+					if (!resp.ok) break;
+
+					const data = await resp.json();
+					const locations = (data.locations ?? []) as Record<string, unknown>[];
+					for (const loc of locations) {
+						const mapped = this.gbpToLocation(loc);
+						results.push({
+							...mapped,
+							externalId: (loc.name as string) ?? ''
+						});
+					}
+					pageToken = data.nextPageToken as string | undefined;
+				} catch {
+					break;
+				}
+			} while (pageToken);
+		}
+
+		return results;
 	}
 }
 
