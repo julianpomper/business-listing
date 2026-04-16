@@ -443,10 +443,10 @@ describe('POST /api/locations/[id]/media — edge cases', () => {
 		expect((thrown as Response).status).toBe(429);
 	});
 
-	it('returns 400 when magic bytes do not match declared content type', async () => {
+	it('returns 400 when file bytes do not match any recognised image format', async () => {
 		mockSelect.mockReturnValueOnce(locationChain(true));
 
-		// File claims to be JPEG but has no valid magic bytes
+		// File claims to be JPEG but content is random zeros — no magic bytes
 		const file = new File([new Uint8Array(20)], 'evil.jpg', { type: 'image/jpeg' });
 		const formData = new FormData();
 		formData.append('file', file);
@@ -465,6 +465,52 @@ describe('POST /api/locations/[id]/media — edge cases', () => {
 
 		expect(thrown).toBeInstanceOf(Response);
 		expect((thrown as Response).status).toBe(400);
+	});
+
+	it('detects content type from magic bytes and ignores client-supplied file.type', async () => {
+		// File claims to be JPEG (file.type) but actually contains PNG magic bytes.
+		// The server must detect PNG from content and use that type, not trust file.type.
+		const fakeMedia = { id: 'm-png', objectKey: 'accounts/acct-1/locations/loc-1/uuid.png', type: 'photo', altText: null, fileSizeBytes: 64, createdAt: new Date() };
+		const fakeSyncQueueRow = { id: 'sq-1' };
+
+		mockSelect
+			.mockReturnValueOnce(locationChain(true))
+			.mockReturnValueOnce({ from: () => ({ where: async () => [] }) }); // no listings
+
+		mockInsert
+			.mockReturnValueOnce(insertChain(fakeMedia))
+			.mockReturnValueOnce(insertChain(fakeSyncQueueRow));
+
+		mockUploadObject.mockResolvedValue({
+			objectKey: 'accounts/acct-1/locations/loc-1/uuid.png',
+			bucketName: 'listflow-media',
+			etag: 'png-etag',
+			contentType: 'image/png',
+			fileSizeBytes: 64
+		});
+		mockGetPresignedUrl.mockResolvedValue('https://minio/presigned/uuid.png');
+
+		// PNG magic bytes: 89 50 4E 47 0D 0A 1A 0A
+		const pngBytes = new Uint8Array(64);
+		pngBytes[0] = 0x89; pngBytes[1] = 0x50; pngBytes[2] = 0x4e; pngBytes[3] = 0x47;
+
+		// Deliberately lie about type — server must ignore this
+		const file = new File([pngBytes], 'sneaky.jpg', { type: 'image/jpeg' });
+		const formData = new FormData();
+		formData.append('file', file);
+
+		const { POST } = await import('../+server.js');
+		const event = makeEvent({ id: 'loc-1' }, adminUser, {
+			formData: vi.fn().mockResolvedValue(formData)
+		});
+
+		const res = await POST(event);
+		expect(res.status).toBe(201);
+
+		// Verify the upload was called with the DETECTED content type (image/png), not the client-supplied image/jpeg
+		expect(mockUploadObject).toHaveBeenCalledWith(
+			expect.objectContaining({ contentType: 'image/png' })
+		);
 	});
 
 	it('returns 400 when file exceeds 10 MB limit', async () => {

@@ -33,27 +33,50 @@ const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 const MediaTypeSchema = z.enum(['photo', 'logo', 'cover', 'video', 'menu', 'document']).default('photo');
 
 /**
- * Magic byte signatures for allowed image types.
- * Verifies that file content matches its declared MIME type.
+ * Detect MIME type from the actual file bytes (magic bytes / file signatures).
+ * Returns null if the content does not match any supported type.
+ *
+ * This is the authoritative source of content type — client-supplied file.type
+ * is never trusted for validation or storage decisions.
  */
-const MAGIC_SIGNATURES: Record<string, Array<{ offset: number; bytes: number[] }>> = {
-	'image/jpeg': [{ offset: 0, bytes: [0xff, 0xd8, 0xff] }],
-	'image/png':  [{ offset: 0, bytes: [0x89, 0x50, 0x4e, 0x47] }],
-	'image/webp': [{ offset: 0, bytes: [0x52, 0x49, 0x46, 0x46] }], // RIFF header; bytes 8-11 are "WEBP"
-	'image/gif':  [
-		{ offset: 0, bytes: [0x47, 0x49, 0x46, 0x38, 0x37, 0x61] }, // GIF87a
-		{ offset: 0, bytes: [0x47, 0x49, 0x46, 0x38, 0x39, 0x61] }  // GIF89a
-	],
-	'image/avif': [{ offset: 4, bytes: [0x66, 0x74, 0x79, 0x70] }]  // ftyp box
-};
+function detectMimeFromBytes(buffer: Buffer): string | null {
+	if (buffer.length < 4) return null;
 
-function verifyMagicBytes(buffer: Buffer, contentType: string): boolean {
-	const sigs = MAGIC_SIGNATURES[contentType];
-	if (!sigs) return false;
-	return sigs.some(({ offset, bytes }) => {
-		if (buffer.length < offset + bytes.length) return false;
-		return bytes.every((b, i) => buffer[offset + i] === b);
-	});
+	// JPEG: FF D8 FF
+	if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+		return 'image/jpeg';
+	}
+
+	// PNG: 89 50 4E 47
+	if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+		return 'image/png';
+	}
+
+	// GIF: GIF87a (47 49 46 38 37 61) or GIF89a (47 49 46 38 39 61)
+	if (buffer.length >= 6 &&
+		buffer[0] === 0x47 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x38 &&
+		(buffer[4] === 0x37 || buffer[4] === 0x39) && buffer[5] === 0x61) {
+		return 'image/gif';
+	}
+
+	// WebP: RIFF....WEBP — check both the RIFF container header (bytes 0–3)
+	// and the "WEBP" brand (bytes 8–11) to distinguish from other RIFF files.
+	if (buffer.length >= 12 &&
+		buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46 &&
+		buffer[8] === 0x57 && buffer[9] === 0x45 && buffer[10] === 0x42 && buffer[11] === 0x50) {
+		return 'image/webp';
+	}
+
+	// AVIF: ISO Base Media file — 'ftyp' box at offset 4, brand 'avif' or 'avis' at offset 8.
+	if (buffer.length >= 12 &&
+		buffer[4] === 0x66 && buffer[5] === 0x74 && buffer[6] === 0x79 && buffer[7] === 0x70) {
+		const brand = buffer.subarray(8, 12).toString('ascii');
+		if (brand === 'avif' || brand === 'avis') {
+			return 'image/avif';
+		}
+	}
+
+	return null;
 }
 
 /** Strip internal storage fields before returning media items to clients */
@@ -151,15 +174,7 @@ export async function POST(event: RequestEvent) {
 			throw badRequest('Field "file" is required and must be a file upload');
 		}
 
-		// Validate file type
-		const contentType = file.type;
-		if (!ALLOWED_CONTENT_TYPES.includes(contentType)) {
-			throw badRequest(
-				`Unsupported file type: ${contentType}. Allowed: ${ALLOWED_CONTENT_TYPES.join(', ')}`
-			);
-		}
-
-		// Validate file size
+		// Validate file size before reading the buffer (file.size is set by the runtime, not the client)
 		if (file.size > MAX_FILE_SIZE_BYTES) {
 			throw badRequest(`File too large. Maximum size is ${MAX_FILE_SIZE_BYTES / 1024 / 1024} MB`);
 		}
@@ -170,17 +185,23 @@ export async function POST(event: RequestEvent) {
 			throw badRequest('Invalid media type');
 		}
 
+		// Read file buffer and detect MIME type from actual content (magic bytes).
+		// The client-supplied file.type is intentionally ignored — only content
+		// determines what type is accepted and stored.
+		const buffer = Buffer.from(await file.arrayBuffer());
+		const contentType = detectMimeFromBytes(buffer);
+		if (!contentType) {
+			throw badRequest('Unable to determine file type from content. Upload a supported image format.');
+		}
+		if (!ALLOWED_CONTENT_TYPES.includes(contentType)) {
+			throw badRequest(
+				`Unsupported file type detected: ${contentType}. Allowed: ${ALLOWED_CONTENT_TYPES.join(', ')}`
+			);
+		}
+
 		// Build a unique object key: accounts/{accountId}/locations/{locationId}/{uuid}.{ext}
 		const ext = contentType.split('/')[1]?.replace('jpeg', 'jpg') ?? 'jpg';
 		const objectKey = `accounts/${user.accountId}/locations/${locationId}/${randomUUID()}.${ext}`;
-
-		// Read file buffer
-		const buffer = Buffer.from(await file.arrayBuffer());
-
-		// Verify actual file content matches declared MIME type (magic bytes)
-		if (!verifyMagicBytes(buffer, contentType)) {
-			throw badRequest('File content does not match the declared file type');
-		}
 
 		// Upload to MinIO
 		const uploadResult = await uploadObject({
