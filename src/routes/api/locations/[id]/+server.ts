@@ -59,7 +59,7 @@ export async function PATCH(event: RequestEvent) {
 		const [updated] = await db
 			.update(locations)
 			.set({ ...body, updatedAt: new Date() })
-			.where(eq(locations.id, id))
+			.where(and(eq(locations.id, id), eq(locations.accountId, user.accountId)))
 			.returning();
 
 		return json({ data: updated });
@@ -84,7 +84,7 @@ export async function DELETE(event: RequestEvent) {
 		await db
 			.update(locations)
 			.set({ status: 'closed', updatedAt: new Date() })
-			.where(eq(locations.id, id));
+			.where(and(eq(locations.id, id), eq(locations.accountId, user.accountId)));
 
 		return new Response(null, { status: 204 });
 	} catch (err) {
