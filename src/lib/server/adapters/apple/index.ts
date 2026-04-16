@@ -270,11 +270,11 @@ export class AppleAdapter implements PlatformAdapter {
 		const payload = this.locationToAbc(location);
 
 		try {
-			// Determine if this is an update (location has a stored apple place ID)
-			// We use googlePlaceId field as a generic "platform external ID" hint,
-			// but for Apple we look for a pre-stored externalId in the sync record.
-			// The externalId comes from a previously successful upsert or import.
-			const existingPlaceId = externalAccountId ?? null;
+			// Determine if this is an update (location has a stored apple place ID).
+			// We use location.googlePlaceId as the generic cross-adapter "platform
+			// external ID" field — the same pattern used by GoogleAdapter.
+			// externalAccountId is the Apple user sub (account identity), NOT a place ID.
+			const existingPlaceId = location.googlePlaceId ?? null;
 
 			if (existingPlaceId) {
 				// PATCH existing place

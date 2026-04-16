@@ -540,31 +540,28 @@ describe('AppleAdapter — upsertLocation (fetch-mocked)', () => {
 		expect(result.externalId).toBe('new-place-abc');
 	});
 
-	it('BUG: currently PATCHes using externalAccountId instead of POSTing when externalAccountId is set', async () => {
-		// This test documents the existing bug:
-		// When credentials.externalAccountId is set (the Apple user sub from exchangeCode),
-		// the adapter incorrectly uses it as the place ID and issues a PATCH instead of POST.
-		// Expected (correct) behaviour: POST to create a new location when googlePlaceId is null.
-		// Actual (buggy) behaviour: PATCH to /places/{externalAccountId} — wrong endpoint.
+	it('POSTs even when externalAccountId (Apple user sub) is set but googlePlaceId is absent', async () => {
+		// Regression test for the fixed bug:
+		// externalAccountId is the Apple user sub (account identity), not a place ID.
+		// When googlePlaceId is null, upsertLocation must POST to create — regardless of
+		// whether externalAccountId is set.
 
 		const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-			new Response(JSON.stringify({ place: { placeId: 'user-apple-sub-xyz' } }), { status: 200 })
+			new Response(JSON.stringify({ place: { placeId: 'new-place-from-account' } }), { status: 200 })
 		);
 
 		// @ts-ignore
 		const adapter = new AppleAdapter();
-		await adapter.upsertLocation(
+		const result = await adapter.upsertLocation(
 			makeLocation({ googlePlaceId: null }),
 			{ accessToken: 'tok-123', externalAccountId: 'user-apple-sub-xyz' }
 		);
 
 		const [url, init] = fetchSpy.mock.calls[0];
-		// BUGGY: the adapter issues PATCH to /places/user-apple-sub-xyz (account sub, not place ID)
-		// A correct implementation would issue POST to /places
-		expect((init as RequestInit).method).toBe('PATCH');
-		expect(url).toMatch(/\/places\/user-apple-sub-xyz$/);
-		// ↑ This assertion passes, confirming the bug is present.
-		// The correct assertion would be method=POST and url ending in /places
+		expect((init as RequestInit).method).toBe('POST');
+		expect(url).toMatch(/\/places$/);
+		expect(result.success).toBe(true);
+		expect(result.externalId).toBe('new-place-from-account');
 	});
 
 	it('PATCHes an existing place when googlePlaceId is set', async () => {
@@ -579,12 +576,11 @@ describe('AppleAdapter — upsertLocation (fetch-mocked)', () => {
 			{ accessToken: 'tok-123', externalAccountId: 'user-apple-sub-xyz' }
 		);
 
-		// NOTE: the adapter does NOT check googlePlaceId — it checks externalAccountId.
-		// With externalAccountId set, it will PATCH to externalAccountId URL (see bug above).
-		// This test confirms PATCH is issued (regardless of which ID is used).
-		const [, init] = fetchSpy.mock.calls[0];
+		const [url, init] = fetchSpy.mock.calls[0];
 		expect((init as RequestInit).method).toBe('PATCH');
+		expect(url).toMatch(/\/places\/existing-place-001$/);
 		expect(result.success).toBe(true);
+		expect(result.externalId).toBe('existing-place-001');
 	});
 
 	it('returns success=false when accessToken is missing', async () => {
