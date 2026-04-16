@@ -42,6 +42,14 @@ function makeJsonRequest(body: unknown): Request {
 	});
 }
 
+function makeMalformedRequest(raw: string): Request {
+	return new Request('http://localhost/api/setup/test', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: raw
+	});
+}
+
 function makeGetRequest(): Request {
 	return new Request('http://localhost/api/setup/status', { method: 'GET' });
 }
@@ -140,6 +148,22 @@ describe('POST /api/setup/database', () => {
 		const { POST } = await import('../database/+server.js');
 		await expect(
 			POST({ request: makeJsonRequest({}) } as any)
+		).rejects.toMatchObject({ status: 400 });
+	});
+
+	it('returns 400 for malformed JSON body', async () => {
+		mockIsSetupComplete.mockResolvedValue(false);
+		const { POST } = await import('../database/+server.js');
+		await expect(
+			POST({ request: makeMalformedRequest('{not valid json') } as any)
+		).rejects.toMatchObject({ status: 400 });
+	});
+
+	it('returns 400 for empty body', async () => {
+		mockIsSetupComplete.mockResolvedValue(false);
+		const { POST } = await import('../database/+server.js');
+		await expect(
+			POST({ request: makeMalformedRequest('') } as any)
 		).rejects.toMatchObject({ status: 400 });
 	});
 });
