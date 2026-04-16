@@ -16,7 +16,10 @@
 		"db:migrate": "drizzle-kit migrate",
 		"db:push": "drizzle-kit push",
 		"db:studio": "drizzle-kit studio",
-		"db:seed": "tsx scripts/seed-categories.ts"
+		"db:seed": "tsx scripts/seed-categories.ts",
+		"test": "NODE_ENV=test vitest run",
+		"test:watch": "NODE_ENV=test vitest",
+		"test:coverage": "NODE_ENV=test vitest run --coverage"
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-auto": "^7.0.1",
@@ -25,6 +28,7 @@
 		"@sveltejs/vite-plugin-svelte": "^7.0.0",
 		"@typescript-eslint/eslint-plugin": "^8.58.2",
 		"@typescript-eslint/parser": "^8.58.2",
+		"@vitest/coverage-v8": "^4.1.4",
 		"drizzle-kit": "^0.31.10",
 		"eslint": "^10.2.0",
 		"eslint-plugin-svelte": "^3.17.0",
@@ -34,12 +38,14 @@
 		"svelte-check": "^4.4.6",
 		"tsx": "^4.21.0",
 		"typescript": "^6.0.2",
-		"vite": "^8.0.7"
+		"vite": "^8.0.7",
+		"vitest": "^4.1.4"
 	},
 	"dependencies": {
 		"@types/node": "^25.6.0",
 		"dotenv": "^17.4.2",
 		"drizzle-orm": "^0.45.2",
+		"jose": "^6.2.2",
 		"postgres": "^3.4.9",
 		"zod": "^4.3.6"
 	}
