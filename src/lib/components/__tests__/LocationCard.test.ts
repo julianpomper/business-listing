@@ -54,3 +54,41 @@ describe('LocationCard status config', () => {
 		}
 	});
 });
+
+describe('LocationCard health grade config', () => {
+	const healthGradeConfig = {
+		excellent: { ring: 'stroke-green-500', text: 'text-green-700' },
+		good:      { ring: 'stroke-blue-500',  text: 'text-blue-700' },
+		fair:      { ring: 'stroke-yellow-500', text: 'text-yellow-700' },
+		poor:      { ring: 'stroke-red-500',   text: 'text-red-700' }
+	} as const;
+
+	it('has ring and text config for all grades', () => {
+		for (const grade of ['excellent', 'good', 'fair', 'poor'] as const) {
+			expect(healthGradeConfig[grade].ring).toBeTruthy();
+			expect(healthGradeConfig[grade].text).toBeTruthy();
+		}
+	});
+
+	it('excellent grade uses green colors', () => {
+		expect(healthGradeConfig.excellent.ring).toContain('green');
+		expect(healthGradeConfig.excellent.text).toContain('green');
+	});
+
+	it('poor grade uses red colors', () => {
+		expect(healthGradeConfig.poor.ring).toContain('red');
+		expect(healthGradeConfig.poor.text).toContain('red');
+	});
+
+	it('ring values use stroke- prefix for SVG compatibility', () => {
+		for (const grade of ['excellent', 'good', 'fair', 'poor'] as const) {
+			expect(healthGradeConfig[grade].ring).toMatch(/^stroke-/);
+		}
+	});
+
+	it('text values use text- prefix for Tailwind text color', () => {
+		for (const grade of ['excellent', 'good', 'fair', 'poor'] as const) {
+			expect(healthGradeConfig[grade].text).toMatch(/^text-/);
+		}
+	});
+});
