@@ -8,7 +8,7 @@ import { encryptToken } from '$lib/server/crypto.js';
 import { checkRateLimit } from '$lib/server/api/rateLimiter.js';
 import { z } from 'zod';
 
-const API_KEY_PLATFORMS = ['bing', 'yelp', 'tripadvisor', 'foursquare'] as const;
+const API_KEY_PLATFORMS = ['yelp', 'tripadvisor', 'foursquare'] as const;
 type ApiKeyPlatform = (typeof API_KEY_PLATFORMS)[number];
 
 const ConnectApiKeySchema = z.object({
