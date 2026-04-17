@@ -296,34 +296,32 @@ describe('GET /reviews (page load)', () => {
 		expect(result.filters.status).toBe('replied');
 	});
 
-	it('rejects invalid platform filter with a Zod parse error', async () => {
+	it('falls back to defaults on invalid platform filter (graceful — no 500)', async () => {
+		setupPageLoadMocks({});
+
 		const mod = await import('../+page.server.js');
 		const event = makeLoadEvent({
 			user: editorUser,
 			searchParams: { platform: 'myspace' }
 		});
 
-		let thrown: unknown;
-		try {
-			await mod.load(event);
-		} catch (e) {
-			thrown = e;
-		}
-		expect(thrown).toBeDefined();
-		// Zod throws — not a Response. The page load does not catch Zod errors.
+		// Should NOT throw — invalid params are silently dropped, defaults used
+		const result = await mod.load(event);
+		expect(result).toBeDefined();
+		expect(result.meta.page).toBe(1);
+		expect(result.filters.platform).toBeUndefined();
 	});
 
-	it('rejects invalid status filter with a Zod parse error', async () => {
+	it('falls back to defaults on invalid status filter (graceful — no 500)', async () => {
+		setupPageLoadMocks({});
+
 		const mod = await import('../+page.server.js');
 		const event = makeLoadEvent({ user: editorUser, searchParams: { status: 'deleted' } });
 
-		let thrown: unknown;
-		try {
-			await mod.load(event);
-		} catch (e) {
-			thrown = e;
-		}
-		expect(thrown).toBeDefined();
+		// Should NOT throw — invalid params are silently dropped, defaults used
+		const result = await mod.load(event);
+		expect(result).toBeDefined();
+		expect(result.filters.status).toBeUndefined();
 	});
 
 	it('returns empty reviews when no data in DB', async () => {

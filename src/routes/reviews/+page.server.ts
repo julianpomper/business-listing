@@ -20,7 +20,8 @@ const FilterSchema = z.object({
 export const load: PageServerLoad = async (event) => {
 	const user = requireAuth(event);
 
-	const params = FilterSchema.parse(Object.fromEntries(event.url.searchParams));
+	const parseResult = FilterSchema.safeParse(Object.fromEntries(event.url.searchParams));
+	const params = parseResult.success ? parseResult.data : FilterSchema.parse({});
 	const { page, pageSize, platform, status, locationId, minRating, maxRating } = params;
 	const offset = (page - 1) * pageSize;
 
