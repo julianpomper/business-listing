@@ -9,7 +9,7 @@ import { locationLabels } from '$lib/server/db/schema/index.js';
 import { eq, asc, count } from 'drizzle-orm';
 import { requireAuth, requireApiKeyScope } from '$lib/server/api/auth.js';
 import { parseBody } from '$lib/server/api/validate.js';
-import { internalError, conflict } from '$lib/server/api/errors.js';
+import { internalError, conflict, forbidden } from '$lib/server/api/errors.js';
 import { CreateLabelSchema } from '$lib/server/api/schemas.js';
 
 export async function GET(event: RequestEvent) {
@@ -32,6 +32,9 @@ export async function GET(event: RequestEvent) {
 export async function POST(event: RequestEvent) {
 	const user = requireAuth(event);
 	requireApiKeyScope(event, 'locations:write');
+
+	if (user.role === 'viewer') throw forbidden();
+
 	const body = await parseBody(event.request, CreateLabelSchema);
 
 	try {

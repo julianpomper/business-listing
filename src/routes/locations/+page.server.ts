@@ -11,6 +11,7 @@ import { eq, and, ilike, count, asc, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import type { ServerLoadEvent } from '@sveltejs/kit';
 import { calculateLocationHealth } from '$lib/server/health/scorer.js';
+import { parseQuery } from '$lib/server/api/validate.js';
 
 const QuerySchema = z.object({
 	page: z.coerce.number().int().min(1).optional().default(1),
@@ -23,7 +24,7 @@ const PAGE_SIZE = 20;
 
 export const load = async (event: ServerLoadEvent) => {
 	const user = requireAuth(event);
-	const params = QuerySchema.parse(Object.fromEntries(event.url.searchParams));
+	const params = parseQuery(event.url, QuerySchema);
 	const { page, q, status, labelId } = params;
 	const offset = (page - 1) * PAGE_SIZE;
 

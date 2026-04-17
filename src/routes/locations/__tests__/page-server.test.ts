@@ -1,9 +1,9 @@
 /**
  * Unit tests for src/routes/locations/+page.server.ts
  *
- * Covers the label-filter additions from EAS-76, including the ZodError bug
- * where an invalid labelId query param throws an unhandled ZodError (500) instead
- * of a graceful 400 / empty result.
+ * Covers the label-filter additions from EAS-76, including label filtering
+ * and validation of the labelId query param (fix: EAS-139 — was throwing
+ * unhandled ZodError/500, now returns a proper 400 via parseQuery).
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -83,11 +83,10 @@ describe('locations +page.server load', () => {
 		({ load } = await import('../+page.server.js'));
 	});
 
-	it('throws ZodError (500) when labelId is not a valid UUID — BUG: should return 400 or ignore', async () => {
-		// This test documents the bug: QuerySchema.parse() is called without a
-		// try-catch, so an invalid labelId propagates as an unhandled ZodError.
+	it('returns 400 when labelId is not a valid UUID', async () => {
+		// parseQuery() uses safeParse and throws a proper 400 HTTP error.
 		const event = makeLoadEvent({ labelId: 'not-a-valid-uuid' });
-		await expect(load(event)).rejects.toThrow();
+		await expect(load(event)).rejects.toMatchObject({ status: 400 });
 	});
 
 	it('returns empty locations list when labelId is valid UUID but label has no locations', async () => {
