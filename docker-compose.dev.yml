@@ -74,6 +74,26 @@ services:
       - valkey
     restart: 'no'
 
+  # Poll queue worker — checks platform listings for external changes (profile protection)
+  poll-worker:
+    build:
+      context: .
+      target: builder
+    command: node --import tsx/esm src/workers/poll.ts
+    volumes:
+      - .:/app
+      - /app/node_modules
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: ${DATABASE_URL:-postgresql://listflow:changeme@db:5432/listflow}
+      VALKEY_URL: ${VALKEY_URL:-redis://valkey:6379}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-dev-encryption-key-32-chars-min!!}
+      POLL_WORKER_CONCURRENCY: ${POLL_WORKER_CONCURRENCY:-2}
+    depends_on:
+      - db
+      - valkey
+    restart: 'no'
+
   keycloak:
     ports:
       - '${KEYCLOAK_PORT:-8080}:8080'

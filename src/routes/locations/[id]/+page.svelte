@@ -8,7 +8,63 @@
 	import ValidationWarnings from '$lib/components/ValidationWarnings.svelte';
 
 	let { data } = $props();
-	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems, health, assignedLabels, allLabels, recentAuditLogs, hours, hourTemplates, validationReport } = $derived(data);
+	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems, health, assignedLabels, allLabels, recentAuditLogs, hours, hourTemplates, validationReport, pendingChangeEvents } = $derived(data);
+
+	// ── Protection / change events ────────────────────────────────────────────────
+	let changeEvents = $state<typeof pendingChangeEvents>(pendingChangeEvents);
+	let revertingEventId = $state<string | null>(null);
+	let acknowledgingEventId = $state<string | null>(null);
+
+	async function revertChange(eventId: string) {
+		revertingEventId = eventId;
+		try {
+			const res = await fetch(`/api/locations/${location.id}/change-events/${eventId}/revert`, {
+				method: 'POST'
+			});
+			if (res.ok) {
+				changeEvents = changeEvents.filter((e) => e.id !== eventId);
+				showToast('Revert queued — data will be pushed back shortly', 'success');
+			} else {
+				const body = await res.json().catch(() => ({}));
+				showToast(body.error ?? 'Failed to revert', 'error');
+			}
+		} catch {
+			showToast('Network error. Please try again.', 'error');
+		} finally {
+			revertingEventId = null;
+		}
+	}
+
+	async function acknowledgeChange(eventId: string) {
+		acknowledgingEventId = eventId;
+		try {
+			const res = await fetch(`/api/locations/${location.id}/change-events/${eventId}`, {
+				method: 'PATCH',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ status: 'acknowledged' })
+			});
+			if (res.ok) {
+				changeEvents = changeEvents.filter((e) => e.id !== eventId);
+			} else {
+				showToast('Failed to acknowledge', 'error');
+			}
+		} catch {
+			showToast('Network error. Please try again.', 'error');
+		} finally {
+			acknowledgingEventId = null;
+		}
+	}
+
+	function formatFieldName(field: string): string {
+		return field.replace(/([A-Z])/g, ' $1').replace(/^./, (s) => s.toUpperCase());
+	}
+
+	function formatFieldValue(val: unknown): string {
+		if (val === null || val === undefined) return '(empty)';
+		if (typeof val === 'boolean') return val ? 'Yes' : 'No';
+		if (Array.isArray(val)) return `${val.length} entries`;
+		return String(val);
+	}
 
 	// ── Labels ────────────────────────────────────────────────────────────────────
 	let showLabelPicker = $state(false);
@@ -768,6 +824,57 @@
 								<span class="text-gray-400 shrink-0">{new Date(job.createdAt).toLocaleDateString()}</span>
 							</div>
 						{/each}
+					</div>
+				</div>
+			{/if}
+
+			<!-- External change alerts -->
+			{#if changeEvents.length > 0}
+				<div class="bg-amber-50 border border-amber-200 rounded-xl p-6">
+					<div class="flex items-center gap-2 mb-4">
+						<svg class="w-5 h-5 text-amber-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+						</svg>
+						<h2 class="text-base font-semibold text-amber-800">External changes detected</h2>
+					</div>
+					<div class="space-y-4">
+						{#each changeEvents as evt (evt.id)}
+							<div class="bg-white border border-amber-100 rounded-lg p-4">
+								<div class="flex items-center justify-between mb-2">
+									<span class="text-sm font-medium text-gray-700 capitalize">{evt.platform}</span>
+									<span class="text-xs text-gray-400">{new Date(evt.detectedAt).toLocaleString()}</span>
+								</div>
+								<div class="space-y-1 mb-3">
+									{#each evt.fieldDiffs as diff}
+										<div class="text-xs">
+											<span class="font-medium text-gray-700">{formatFieldName(diff.field)}:</span>
+											<span class="text-red-600 line-through ml-1">{formatFieldValue(diff.before)}</span>
+											<span class="text-gray-400 mx-1">→</span>
+											<span class="text-green-600">{formatFieldValue(diff.after)}</span>
+										</div>
+									{/each}
+								</div>
+								<div class="flex items-center gap-2">
+									<button
+										onclick={() => revertChange(evt.id)}
+										disabled={revertingEventId === evt.id}
+										class="px-2.5 py-1 text-xs font-medium bg-amber-600 text-white rounded-lg hover:bg-amber-700 disabled:opacity-50 transition-colors"
+									>
+										{revertingEventId === evt.id ? 'Reverting…' : 'Revert'}
+									</button>
+									<button
+										onclick={() => acknowledgeChange(evt.id)}
+										disabled={acknowledgingEventId === evt.id}
+										class="px-2.5 py-1 text-xs font-medium border border-gray-300 text-gray-600 rounded-lg hover:bg-gray-50 disabled:opacity-50 transition-colors"
+									>
+										Dismiss
+									</button>
+								</div>
+							</div>
+						{/each}
+					</div>
+					<div class="mt-3 text-xs text-amber-700">
+						<a href="/settings/protection" class="hover:underline">Configure protection settings</a>
 					</div>
 				</div>
 			{/if}

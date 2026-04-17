@@ -11,7 +11,8 @@ import {
 	auditLogs,
 	users,
 	openingHours,
-	hourTemplates
+	hourTemplates,
+	listingChangeEvents
 } from '$lib/server/db/schema/index.js';
 import { eq, and, desc, count, avg, asc } from 'drizzle-orm';
 import { error } from '@sveltejs/kit';
@@ -32,7 +33,7 @@ export const load = async (event: ServerLoadEvent) => {
 
 	if (!location) throw error(404, 'Location not found');
 
-	const [listings, recentJobs, reviewStats, recentReviews, mediaItems, healthReport, assignedLabelRows, allLabels, recentAuditLogs, locationHours, templates] = await Promise.all([
+	const [listings, recentJobs, reviewStats, recentReviews, mediaItems, healthReport, assignedLabelRows, allLabels, recentAuditLogs, locationHours, templates, recentChangeEvents] = await Promise.all([
 		db.select().from(platformListings).where(eq(platformListings.locationId, id)),
 		db
 			.select()
@@ -98,7 +99,26 @@ export const load = async (event: ServerLoadEvent) => {
 			.select()
 			.from(hourTemplates)
 			.where(eq(hourTemplates.accountId, user.accountId))
-			.orderBy(asc(hourTemplates.name))
+			.orderBy(asc(hourTemplates.name)),
+		db
+			.select({
+				id: listingChangeEvents.id,
+				platform: listingChangeEvents.platform,
+				fieldDiffs: listingChangeEvents.fieldDiffs,
+				status: listingChangeEvents.status,
+				revertedAt: listingChangeEvents.revertedAt,
+				notificationSentAt: listingChangeEvents.notificationSentAt,
+				detectedAt: listingChangeEvents.detectedAt
+			})
+			.from(listingChangeEvents)
+			.where(
+				and(
+					eq(listingChangeEvents.locationId, id),
+					eq(listingChangeEvents.status, 'pending')
+				)
+			)
+			.orderBy(desc(listingChangeEvents.detectedAt))
+			.limit(10)
 	]);
 
 	// Attach presigned URLs to media items (1 hour TTL)
@@ -153,6 +173,10 @@ export const load = async (event: ServerLoadEvent) => {
 		allLabels,
 		recentAuditLogs,
 		hours: locationHours,
-		hourTemplates: templates
+		hourTemplates: templates,
+		pendingChangeEvents: recentChangeEvents.map((e) => ({
+			...e,
+			fieldDiffs: JSON.parse(e.fieldDiffs)
+		}))
 	};
 };

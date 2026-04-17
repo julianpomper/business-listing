@@ -113,3 +113,46 @@ export async function enqueueSyncJob(
 	});
 	return job.id!;
 }
+
+// ─── Poll queue ───────────────────────────────────────────────────────────────
+// The poll queue runs lightweight read-only platform fetches to detect
+// external changes (profile protection / EAS-81).  Kept separate from
+// sync-queue so retries and concurrency can be tuned independently.
+
+export const POLL_QUEUE_NAME = 'poll-queue';
+
+export interface PollJobData {
+	locationId: string;
+	platform: string;
+	platformListingId: string;
+}
+
+let _pollQueue: Queue<PollJobData> | null = null;
+
+export function getPollQueue(): Queue<PollJobData> {
+	if (!_pollQueue) {
+		_pollQueue = new Queue<PollJobData>(POLL_QUEUE_NAME, {
+			connection: getConnectionOptions(),
+			defaultJobOptions: {
+				attempts: 3,
+				backoff: { type: 'exponential', delay: 5000 },
+				removeOnComplete: { count: 200 },
+				removeOnFail: { count: 100 }
+			}
+		});
+	}
+	return _pollQueue;
+}
+
+export async function resetPollQueue(): Promise<void> {
+	if (_pollQueue) {
+		await _pollQueue.close();
+		_pollQueue = null;
+	}
+}
+
+export async function enqueuePollJob(data: PollJobData, opts?: { delay?: number }): Promise<string> {
+	const queue = getPollQueue();
+	const job = await queue.add('poll_listing', data, { delay: opts?.delay });
+	return job.id!;
+}

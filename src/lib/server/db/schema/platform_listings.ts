@@ -5,7 +5,9 @@ import {
 	text,
 	timestamp,
 	pgEnum,
-	unique
+	unique,
+	boolean,
+	integer
 } from 'drizzle-orm/pg-core';
 import { locations } from './locations.js';
 import { platformEnum } from './platform_connections.js';
@@ -45,6 +47,16 @@ export const platformListings = pgTable(
 
 		// Platform may have additional metadata (JSON)
 		platformMetadata: text('platform_metadata'),
+
+		// ─── Profile protection settings ──────────────────────────────────
+		/** Whether to poll this listing for external changes */
+		protectionEnabled: boolean('protection_enabled').notNull().default(false),
+		/** When enabled, automatically push last-known-good data back on detection */
+		autoRevertEnabled: boolean('auto_revert_enabled').notNull().default(false),
+		/** How often to poll (in hours); default 24 */
+		pollingIntervalHours: integer('polling_interval_hours').notNull().default(24),
+		/** Last time this listing was polled for external changes */
+		lastPolledAt: timestamp('last_polled_at', { withTimezone: true }),
 
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()

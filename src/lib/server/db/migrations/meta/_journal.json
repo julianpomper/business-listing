@@ -64,6 +64,13 @@
       "when": 1745712000000,
       "tag": "0008_hour_templates",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1745798400000,
+      "tag": "0009_listing_change_events",
+      "breakpoints": true
     }
   ]
 }
