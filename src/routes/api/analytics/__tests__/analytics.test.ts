@@ -261,7 +261,9 @@ describe('aggregateGbpMetrics', () => {
 // ─── Date range validation ────────────────────────────────────────────────────
 
 function isValidDate(s: string): boolean {
-	return /^\d{4}-\d{2}-\d{2}$/.test(s);
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+	const d = new Date(s);
+	return !isNaN(d.getTime()) && d.toISOString().startsWith(s);
 }
 
 describe('isValidDate', () => {
@@ -276,5 +278,12 @@ describe('isValidDate', () => {
 		expect(isValidDate('2024-1-1')).toBe(false);
 		expect(isValidDate('')).toBe(false);
 		expect(isValidDate('not-a-date')).toBe(false);
+	});
+
+	it('rejects calendar-invalid dates that pass the regex', () => {
+		expect(isValidDate('2024-13-01')).toBe(false); // month 13
+		expect(isValidDate('2024-00-15')).toBe(false); // month 0
+		expect(isValidDate('2024-02-30')).toBe(false); // Feb 30 never exists
+		expect(isValidDate('2023-02-29')).toBe(false); // non-leap year
 	});
 });

@@ -33,6 +33,12 @@ function defaultDateRange() {
 	};
 }
 
+function isValidDate(s: string): boolean {
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+	const d = new Date(s);
+	return !isNaN(d.getTime()) && d.toISOString().startsWith(s);
+}
+
 export async function GET(event: RequestEvent) {
 	const user = requireRole(event, 'owner', 'admin', 'editor', 'viewer');
 	const { searchParams } = event.url;
@@ -45,8 +51,8 @@ export async function GET(event: RequestEvent) {
 		? (platformParam as Platform)
 		: undefined;
 
-	// Basic date validation
-	if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+	// Validate date format and calendar correctness
+	if (!isValidDate(startDate) || !isValidDate(endDate)) {
 		return json({ error: 'Invalid date format. Use YYYY-MM-DD.' }, { status: 400 });
 	}
 

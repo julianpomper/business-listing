@@ -214,3 +214,50 @@ export async function enqueueDuplicateSuppression(
 	const job = await queue.add('duplicate_suppression', data);
 	return job.id!;
 }
+
+// ─── Analytics queue ──────────────────────────────────────────────────────────
+// Fetches GBP (and future platform) performance metrics and stores them in
+// the location_analytics table.  Kept separate from sync-queue so it can be
+// throttled independently.
+
+export const ANALYTICS_QUEUE_NAME = 'analytics-queue';
+
+export interface AnalyticsJobData {
+	connectionId: string;
+	accountId: string;
+	startDate: string;
+	endDate: string;
+}
+
+let _analyticsQueue: Queue<AnalyticsJobData> | null = null;
+
+export function getAnalyticsQueue(): Queue<AnalyticsJobData> {
+	if (!_analyticsQueue) {
+		_analyticsQueue = new Queue<AnalyticsJobData>(ANALYTICS_QUEUE_NAME, {
+			connection: getConnectionOptions(),
+			defaultJobOptions: {
+				attempts: 3,
+				backoff: { type: 'exponential', delay: 5000 },
+				removeOnComplete: { count: 200 },
+				removeOnFail: { count: 100 }
+			}
+		});
+	}
+	return _analyticsQueue;
+}
+
+export async function resetAnalyticsQueue(): Promise<void> {
+	if (_analyticsQueue) {
+		await _analyticsQueue.close();
+		_analyticsQueue = null;
+	}
+}
+
+export async function enqueueAnalyticsJob(
+	data: AnalyticsJobData,
+	opts?: { delay?: number }
+): Promise<string> {
+	const queue = getAnalyticsQueue();
+	const job = await queue.add('fetch_insights', data, { delay: opts?.delay });
+	return job.id!;
+}
