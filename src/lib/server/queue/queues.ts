@@ -102,7 +102,7 @@ export async function resetSyncQueue(): Promise<void> {
  * responsibility — we return the ID so callers can update the row).
  */
 export async function enqueueSyncJob(
-	jobType: 'full_sync' | 'partial_update' | 'photo_upload' | 'hours_update' | 'delete_listing',
+	jobType: 'full_sync' | 'partial_update' | 'photo_upload' | 'delete_photo' | 'hours_update' | 'delete_listing',
 	data: SyncJobData,
 	opts?: { delay?: number; priority?: number }
 ): Promise<string> {

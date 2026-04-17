@@ -19,6 +19,7 @@ import type {
 	AdapterReview,
 	AdapterMedia,
 	MediaUploadResult,
+	MediaDeleteResult,
 	OAuthTokens,
 	SyncResult,
 	ReviewReplyResult,
@@ -561,13 +562,8 @@ export class GoogleAdapter implements PlatformAdapter {
 			return { success: false, error: 'No access token available' };
 		}
 
-		// Map our type to GBP category
-		const categoryMap: Record<string, string> = {
-			photo: 'ADDITIONAL',
-			logo: 'LOGO',
-			cover: 'COVER'
-		};
-		const category = categoryMap[media.type] ?? 'ADDITIONAL';
+		// media.category is already a valid GBP LocationAssociation.category value
+		const category = media.category;
 
 		try {
 			const response = await fetch(
@@ -598,6 +594,38 @@ export class GoogleAdapter implements PlatformAdapter {
 		} catch (err) {
 			console.error('[google] uploadMedia network error:', err);
 			return { success: false, error: 'Network error uploading media' };
+		}
+	}
+
+	/**
+	 * Delete a photo from GBP by its platform-native media resource name.
+	 * API: DELETE {GBP_INFO_URL}/{mediaName}
+	 * mediaExternalId format: "locations/{id}/media/{id}"
+	 */
+	async deleteMedia(
+		mediaExternalId: string,
+		credentials: AdapterCredentials
+	): Promise<MediaDeleteResult> {
+		if (!credentials.accessToken) {
+			return { success: false, error: 'No access token available' };
+		}
+
+		try {
+			const response = await fetch(`${GBP_INFO_URL}/${mediaExternalId}`, {
+				method: 'DELETE',
+				headers: { Authorization: `Bearer ${credentials.accessToken}` }
+			});
+
+			if (!response.ok && response.status !== 404) {
+				const errorText = await response.text();
+				console.error('[google] deleteMedia error:', errorText);
+				return { success: false, error: `GBP API error ${response.status}` };
+			}
+
+			return { success: true };
+		} catch (err) {
+			console.error('[google] deleteMedia network error:', err);
+			return { success: false, error: 'Network error deleting media' };
 		}
 	}
 

@@ -8,7 +8,79 @@
 	import ValidationWarnings from '$lib/components/ValidationWarnings.svelte';
 
 	let { data } = $props();
-	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems, health, assignedLabels, allLabels, recentAuditLogs, hours, hourTemplates, validationReport, pendingChangeEvents, activeDuplicates, recentQuestions, unansweredQuestionsCount } = $derived(data);
+	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems, health, assignedLabels, allLabels, recentAuditLogs, hours, hourTemplates, validationReport, pendingChangeEvents, activeDuplicates, recentQuestions, unansweredQuestionsCount, locationPhotos: initialPhotos } = $derived(data);
+
+	// ── Platform Photos ───────────────────────────────────────────────────────────
+	let photos = $state(initialPhotos);
+	let photoUploadFile = $state<File | null>(null);
+	let photoCategory = $state('ADDITIONAL');
+	let photoUploading = $state(false);
+	let photoDeleteId = $state<string | null>(null);
+
+	const PHOTO_CATEGORIES = [
+		{ value: 'ADDITIONAL', label: 'Additional' },
+		{ value: 'EXTERIOR', label: 'Exterior' },
+		{ value: 'INTERIOR', label: 'Interior' },
+		{ value: 'PRODUCT', label: 'Product' },
+		{ value: 'AT_WORK', label: 'At Work' },
+		{ value: 'FOOD_AND_DRINK', label: 'Food & Drink' },
+		{ value: 'MENU', label: 'Menu' },
+		{ value: 'COMMON_AREA', label: 'Common Area' },
+		{ value: 'ROOMS', label: 'Rooms' },
+		{ value: 'TEAMS', label: 'Teams' },
+		{ value: 'LOGO', label: 'Logo' },
+		{ value: 'COVER', label: 'Cover' }
+	];
+
+	const syncStatusBadge: Record<string, { label: string; css: string }> = {
+		pending:        { label: 'Pending',        css: 'bg-yellow-100 text-yellow-700' },
+		uploading:      { label: 'Uploading',      css: 'bg-blue-100 text-blue-700 animate-pulse' },
+		synced:         { label: 'Synced',         css: 'bg-green-100 text-green-700' },
+		rejected:       { label: 'Rejected',       css: 'bg-red-100 text-red-700' },
+		pending_delete: { label: 'Deleting',       css: 'bg-orange-100 text-orange-700' },
+		deleted:        { label: 'Deleted',        css: 'bg-gray-100 text-gray-500' }
+	};
+
+	async function uploadPhoto() {
+		if (!photoUploadFile) return;
+		photoUploading = true;
+		try {
+			const fd = new FormData();
+			fd.append('file', photoUploadFile);
+			fd.append('category', photoCategory);
+			const res = await fetch(`/api/locations/${location.id}/photos`, { method: 'POST', body: fd });
+			if (res.ok) {
+				const body = await res.json();
+				photos = [...(body.data as typeof photos), ...photos];
+				photoUploadFile = null;
+				showToast('Photo uploaded and queued for sync', 'success');
+			} else {
+				const body = await res.json().catch(() => ({}));
+				showToast(body.error ?? 'Upload failed', 'error');
+			}
+		} catch {
+			showToast('Network error during upload', 'error');
+		} finally {
+			photoUploading = false;
+		}
+	}
+
+	async function deletePhoto(photoId: string) {
+		photoDeleteId = photoId;
+		try {
+			const res = await fetch(`/api/locations/${location.id}/photos/${photoId}`, { method: 'DELETE' });
+			if (res.ok) {
+				photos = photos.map((p) => p.id === photoId ? { ...p, syncStatus: 'pending_delete' } : p);
+				showToast('Photo deletion queued', 'success');
+			} else {
+				showToast('Failed to delete photo', 'error');
+			}
+		} catch {
+			showToast('Network error', 'error');
+		} finally {
+			photoDeleteId = null;
+		}
+	}
 
 	// ── Protection / change events ────────────────────────────────────────────────
 	let changeEvents = $state<typeof pendingChangeEvents>(pendingChangeEvents);
@@ -612,6 +684,122 @@
 				items={mediaItems}
 				onToast={showToast}
 			/>
+
+			<!-- Platform Photos -->
+			<div class="bg-white border border-gray-200 rounded-xl p-6">
+				<h2 class="text-base font-semibold text-gray-900 mb-4">Platform photos</h2>
+
+				<!-- Upload zone -->
+				<div class="mb-5 p-4 border border-dashed border-gray-300 rounded-lg bg-gray-50">
+					<div class="flex flex-col sm:flex-row gap-3 items-start sm:items-end">
+						<div class="flex-1 min-w-0">
+							<label class="block text-xs font-medium text-gray-600 mb-1" for="photo-upload-file">
+								Image file
+							</label>
+							<input
+								id="photo-upload-file"
+								type="file"
+								accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+								class="block w-full text-sm text-gray-500 file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-0 file:text-sm file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
+								onchange={(e) => { photoUploadFile = (e.currentTarget as HTMLInputElement).files?.[0] ?? null; }}
+							/>
+						</div>
+						<div>
+							<label class="block text-xs font-medium text-gray-600 mb-1" for="photo-category">
+								Category
+							</label>
+							<select
+								id="photo-category"
+								bind:value={photoCategory}
+								class="text-sm border border-gray-300 rounded-lg px-3 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+							>
+								{#each PHOTO_CATEGORIES as cat}
+									<option value={cat.value}>{cat.label}</option>
+								{/each}
+							</select>
+						</div>
+						<button
+							onclick={uploadPhoto}
+							disabled={!photoUploadFile || photoUploading}
+							class="inline-flex items-center gap-1.5 px-4 py-1.5 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+						>
+							{#if photoUploading}
+								<svg class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
+									<circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
+									<path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+								</svg>
+								Uploading…
+							{:else}
+								<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+									<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+								</svg>
+								Upload
+							{/if}
+						</button>
+					</div>
+				</div>
+
+				{#if photos.length === 0}
+					<div class="text-center py-6">
+						<svg class="w-8 h-8 text-gray-300 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+						</svg>
+						<p class="text-sm text-gray-400">No photos uploaded yet.</p>
+					</div>
+				{:else}
+					<div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+						{#each photos as photo (photo.id)}
+							<div class="relative group rounded-lg overflow-hidden border border-gray-200 aspect-square bg-gray-100">
+								{#if photo.url}
+									<img
+										src={photo.url}
+										alt={photo.altText ?? photo.originalFilename ?? 'Photo'}
+										class="w-full h-full object-cover"
+										loading="lazy"
+									/>
+								{:else}
+									<div class="flex items-center justify-center h-full">
+										<svg class="w-8 h-8 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+											<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+										</svg>
+									</div>
+								{/if}
+
+								<!-- Overlay with status + actions -->
+								<div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-between p-2">
+									<div class="flex items-start justify-between">
+										<span class="text-xs font-medium text-white bg-black/60 px-1.5 py-0.5 rounded capitalize">
+											{photo.platform}
+										</span>
+										<button
+											onclick={() => deletePhoto(photo.id)}
+											disabled={photoDeleteId === photo.id || photo.syncStatus === 'pending_delete'}
+											class="p-1 rounded bg-red-600/80 text-white hover:bg-red-700 disabled:opacity-50"
+											title="Delete photo"
+										>
+											<svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+												<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+											</svg>
+										</button>
+									</div>
+									<div class="flex flex-col gap-1">
+										<span class="text-xs text-white/80">{photo.category}</span>
+										{#if syncStatusBadge[photo.syncStatus]}
+											<span class="text-xs px-1.5 py-0.5 rounded self-start {syncStatusBadge[photo.syncStatus].css}">
+												{syncStatusBadge[photo.syncStatus].label}
+											</span>
+										{/if}
+									</div>
+								</div>
+							</div>
+						{/each}
+					</div>
+
+					{#if photos.length >= 50}
+						<p class="text-xs text-gray-400 mt-3 text-center">Showing first 50 photos. Use the API to manage more.</p>
+					{/if}
+				{/if}
+			</div>
 
 			<!-- Platform listings -->
 			<div class="bg-white border border-gray-200 rounded-xl p-6">

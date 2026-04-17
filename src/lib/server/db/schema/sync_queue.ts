@@ -15,6 +15,7 @@ export const syncJobTypeEnum = pgEnum('sync_job_type', [
 	'full_sync',
 	'partial_update',
 	'photo_upload',
+	'delete_photo',
 	'hours_update',
 	'delete_listing'
 ]);

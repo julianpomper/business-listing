@@ -15,9 +15,10 @@ import {
 	listingChangeEvents,
 	duplicateListings,
 	googleQuestions,
-	googleAnswers
+	googleAnswers,
+	locationPhotos
 } from '$lib/server/db/schema/index.js';
-import { eq, and, desc, count, avg, asc, inArray } from 'drizzle-orm';
+import { eq, and, desc, count, avg, asc, inArray, ne } from 'drizzle-orm';
 import { error } from '@sveltejs/kit';
 import type { ServerLoadEvent } from '@sveltejs/kit';
 import { getPresignedUrl } from '$lib/server/minio.js';
@@ -36,7 +37,7 @@ export const load = async (event: ServerLoadEvent) => {
 
 	if (!location) throw error(404, 'Location not found');
 
-	const [listings, recentJobs, reviewStats, recentReviews, mediaItems, healthReport, assignedLabelRows, allLabels, recentAuditLogs, locationHours, templates, recentChangeEvents, activeDuplicates, recentQuestions, unansweredCount] = await Promise.all([
+	const [listings, recentJobs, reviewStats, recentReviews, mediaItems, healthReport, assignedLabelRows, allLabels, recentAuditLogs, locationHours, templates, recentChangeEvents, activeDuplicates, recentQuestions, unansweredCount, locationPhotoRows] = await Promise.all([
 		db.select().from(platformListings).where(eq(platformListings.locationId, id)),
 		db
 			.select()
@@ -143,7 +144,35 @@ export const load = async (event: ServerLoadEvent) => {
 		db
 			.select({ total: count() })
 			.from(googleQuestions)
-			.where(and(eq(googleQuestions.locationId, id), eq(googleQuestions.hasOwnerAnswer, false)))
+			.where(and(eq(googleQuestions.locationId, id), eq(googleQuestions.hasOwnerAnswer, false))),
+		// Load location photos (exclude deleted) joined with media for URLs
+		db
+			.select({
+				id: locationPhotos.id,
+				mediaId: locationPhotos.mediaId,
+				platform: locationPhotos.platform,
+				category: locationPhotos.category,
+				externalId: locationPhotos.externalId,
+				syncStatus: locationPhotos.syncStatus,
+				syncError: locationPhotos.syncError,
+				syncedAt: locationPhotos.syncedAt,
+				createdAt: locationPhotos.createdAt,
+				objectKey: media.objectKey,
+				contentType: media.contentType,
+				fileSizeBytes: media.fileSizeBytes,
+				altText: media.altText,
+				originalFilename: media.originalFilename
+			})
+			.from(locationPhotos)
+			.innerJoin(media, eq(locationPhotos.mediaId, media.id))
+			.where(
+				and(
+					eq(locationPhotos.locationId, id),
+					ne(locationPhotos.syncStatus, 'deleted')
+				)
+			)
+			.orderBy(desc(locationPhotos.createdAt))
+			.limit(50)
 	]);
 
 	// Attach answers to each question
@@ -167,6 +196,19 @@ export const load = async (event: ServerLoadEvent) => {
 		...q,
 		answers: answersMap.get(q.id) ?? []
 	}));
+
+	// Attach presigned URLs to location photos (1 hour TTL)
+	const photosWithUrls = await Promise.all(
+		locationPhotoRows.map(async (p) => {
+			let url: string | null = null;
+			try {
+				url = await getPresignedUrl(p.objectKey, 3600);
+			} catch {
+				// Non-fatal
+			}
+			return { ...p, url };
+		})
+	);
 
 	// Attach presigned URLs to media items (1 hour TTL)
 	const mediaWithUrls = await Promise.all(
@@ -227,6 +269,7 @@ export const load = async (event: ServerLoadEvent) => {
 		})),
 		activeDuplicates,
 		recentQuestions: questionsWithAnswers,
-		unansweredQuestionsCount: Number(unansweredCount[0]?.total ?? 0)
+		unansweredQuestionsCount: Number(unansweredCount[0]?.total ?? 0),
+		locationPhotos: photosWithUrls
 	};
 };

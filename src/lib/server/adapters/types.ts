@@ -71,12 +71,27 @@ export interface ReviewReplyResult {
 	error?: string;
 }
 
+/** Photo categories supported across platforms — maps to GBP LocationAssociation.category */
+export type PhotoCategory =
+	| 'EXTERIOR'
+	| 'INTERIOR'
+	| 'PRODUCT'
+	| 'AT_WORK'
+	| 'FOOD_AND_DRINK'
+	| 'MENU'
+	| 'COMMON_AREA'
+	| 'ROOMS'
+	| 'TEAMS'
+	| 'ADDITIONAL'
+	| 'LOGO'
+	| 'COVER';
+
 /** A media item to push to a platform */
 export interface AdapterMedia {
 	/** Pre-signed URL the platform can fetch the image from */
 	sourceUrl: string;
-	/** Photo category on the platform */
-	type: 'photo' | 'logo' | 'cover';
+	/** Photo category — full GBP category string */
+	category: PhotoCategory;
 	altText?: string | null;
 }
 
@@ -84,6 +99,11 @@ export interface MediaUploadResult {
 	success: boolean;
 	/** Platform-native media ID (for future deletion / re-ordering) */
 	externalId?: string;
+	error?: string;
+}
+
+export interface MediaDeleteResult {
+	success: boolean;
 	error?: string;
 }
 
@@ -254,6 +274,15 @@ export interface PlatformAdapter {
 		media: AdapterMedia,
 		credentials: AdapterCredentials
 	): Promise<MediaUploadResult>;
+
+	/**
+	 * Delete a photo from the platform by its platform-native media ID.
+	 * Optional — adapters that don't support photo deletion omit this method.
+	 */
+	deleteMedia?(
+		mediaExternalId: string,
+		credentials: AdapterCredentials
+	): Promise<MediaDeleteResult>;
 
 	/**
 	 * Search the platform for listings that may be duplicates of the given location.

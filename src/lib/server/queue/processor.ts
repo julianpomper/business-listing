@@ -13,6 +13,7 @@ import { syncQueue, media } from '$lib/server/db/schema/index.js';
 import { platformConnections } from '$lib/server/db/schema/platform_connections.js';
 import { platformListings } from '$lib/server/db/schema/platform_listings.js';
 import { locations } from '$lib/server/db/schema/locations.js';
+import { locationPhotos } from '$lib/server/db/schema/location_photos.js';
 import { eq, and } from 'drizzle-orm';
 import { getAdapter } from '$lib/server/adapters/registry.js';
 import { decryptToken } from '$lib/server/crypto.js';
@@ -196,6 +197,9 @@ export async function processSyncJob(job: Job<SyncJobData>): Promise<void> {
 					throw new ValidationError('photo_upload requires meta.mediaId');
 				}
 
+				// location_photos row ID for status tracking (optional — may not exist for legacy jobs)
+				const locationPhotoId = job.data.meta?.locationPhotoId as string | undefined;
+
 				// Load the platform listing to get externalId
 				const [listing] = await db
 					.select({ externalId: platformListings.externalId })
@@ -234,6 +238,27 @@ export async function processSyncJob(job: Job<SyncJobData>): Promise<void> {
 					break;
 				}
 
+				// Load the location_photos row to get the assigned category
+				let photoCategory: import('$lib/server/adapters/types.js').PhotoCategory = 'ADDITIONAL';
+				if (locationPhotoId) {
+					const [lp] = await db
+						.select()
+						.from(locationPhotos)
+						.where(eq(locationPhotos.id, locationPhotoId))
+						.limit(1);
+					if (lp) {
+						photoCategory = lp.category as import('$lib/server/adapters/types.js').PhotoCategory;
+					}
+				}
+
+				// Mark as uploading in location_photos
+				if (locationPhotoId) {
+					await db
+						.update(locationPhotos)
+						.set({ syncStatus: 'uploading', updatedAt: new Date() })
+						.where(eq(locationPhotos.id, locationPhotoId));
+				}
+
 				// Generate a short-lived presigned URL (15 min) for the platform to fetch
 				const sourceUrl = await getPresignedUrl(mediaRow.objectKey, 900);
 
@@ -241,15 +266,85 @@ export async function processSyncJob(job: Job<SyncJobData>): Promise<void> {
 					listing.externalId,
 					{
 						sourceUrl,
-						type: (mediaRow.type as 'photo' | 'logo' | 'cover') ?? 'photo',
+						category: photoCategory,
 						altText: mediaRow.altText
 					},
 					credentials
 				);
 
 				if (!mediaResult.success) {
+					// Update location_photos with rejection status
+					if (locationPhotoId) {
+						await db
+							.update(locationPhotos)
+							.set({ syncStatus: 'rejected', syncError: mediaResult.error ?? null, updatedAt: new Date() })
+							.where(eq(locationPhotos.id, locationPhotoId));
+					}
 					throw new NetworkError(mediaResult.error ?? 'Media upload failed');
 				}
+
+				// Record the platform-native media ID and mark synced
+				if (locationPhotoId) {
+					await db
+						.update(locationPhotos)
+						.set({
+							syncStatus: 'synced',
+							externalId: mediaResult.externalId ?? null,
+							syncedAt: new Date(),
+							syncError: null,
+							updatedAt: new Date()
+						})
+						.where(eq(locationPhotos.id, locationPhotoId));
+				}
+				break;
+			}
+
+			case 'delete_photo': {
+				// delete_photo requires meta.locationPhotoId
+				const locationPhotoId = job.data.meta?.locationPhotoId as string | undefined;
+				if (!locationPhotoId) {
+					throw new ValidationError('delete_photo requires meta.locationPhotoId');
+				}
+
+				const [photoRow] = await db
+					.select()
+					.from(locationPhotos)
+					.where(eq(locationPhotos.id, locationPhotoId))
+					.limit(1);
+
+				if (!photoRow) {
+					// Already gone — treat as success
+					break;
+				}
+
+				// If the photo was never synced to the platform, just mark deleted
+				if (!photoRow.externalId || photoRow.syncStatus !== 'synced') {
+					await db
+						.update(locationPhotos)
+						.set({ syncStatus: 'deleted', updatedAt: new Date() })
+						.where(eq(locationPhotos.id, locationPhotoId));
+					break;
+				}
+
+				if (!adapter.deleteMedia) {
+					// Platform doesn't support photo deletion — still mark deleted locally
+					await db
+						.update(locationPhotos)
+						.set({ syncStatus: 'deleted', updatedAt: new Date() })
+						.where(eq(locationPhotos.id, locationPhotoId));
+					break;
+				}
+
+				const deleteResult = await adapter.deleteMedia(photoRow.externalId, credentials);
+
+				if (!deleteResult.success) {
+					throw new NetworkError(deleteResult.error ?? 'Media delete failed');
+				}
+
+				await db
+					.update(locationPhotos)
+					.set({ syncStatus: 'deleted', updatedAt: new Date() })
+					.where(eq(locationPhotos.id, locationPhotoId));
 				break;
 			}
 
