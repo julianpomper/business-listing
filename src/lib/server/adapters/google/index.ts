@@ -30,6 +30,7 @@ const GBP_OAUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GBP_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GBP_ACCOUNT_MGMT_URL = 'https://mybusinessaccountmanagement.googleapis.com/v1';
 const GBP_INFO_URL = 'https://mybusinessinformation.googleapis.com/v1';
+const GBP_PERFORMANCE_URL = 'https://businessprofileperformance.googleapis.com/v1';
 
 const GBP_SCOPE = 'https://www.googleapis.com/auth/business.manage';
 
@@ -596,6 +597,149 @@ export class GoogleAdapter implements PlatformAdapter {
 			return { success: false, error: 'Network error uploading media' };
 		}
 	}
+}
+
+	// ─── Performance Insights ────────────────────────────────────────────────────
+
+	/**
+	 * Fetch daily performance metrics for a GBP location using the Business Profile
+	 * Performance API v1 (fetchMultiDailyMetricsTimeSeries).
+	 *
+	 * Docs: https://developers.google.com/my-business/reference/businessprofileperformance/rest/v1/locations/fetchMultiDailyMetricsTimeSeries
+	 *
+	 * @param externalId  GBP location resource name, e.g. "locations/12345678901234567"
+	 * @param credentials Decrypted OAuth credentials
+	 * @param startDate   ISO date string "YYYY-MM-DD" (inclusive)
+	 * @param endDate     ISO date string "YYYY-MM-DD" (inclusive)
+	 * @returns Array of daily metric rows
+	 */
+	async fetchInsights(
+		externalId: string,
+		credentials: AdapterCredentials,
+		startDate: string,
+		endDate: string
+	): Promise<GbpDailyMetric[]> {
+		const { accessToken } = credentials;
+		if (!accessToken) return [];
+
+		// The performance API expects the bare location name (not the full resource path)
+		// externalId may be "accounts/123/locations/456" or "locations/456"
+		const locationName = externalId.startsWith('locations/')
+			? externalId
+			: externalId.replace(/^.*\/(locations\/.+)$/, '$1');
+
+		const [startYear, startMonth, startDay] = startDate.split('-').map(Number);
+		const [endYear, endMonth, endDay] = endDate.split('-').map(Number);
+
+		const metrics = [
+			'BUSINESS_IMPRESSIONS_DESKTOP_MAPS',
+			'BUSINESS_IMPRESSIONS_DESKTOP_SEARCH',
+			'BUSINESS_IMPRESSIONS_MOBILE_MAPS',
+			'BUSINESS_IMPRESSIONS_MOBILE_SEARCH',
+			'WEBSITE_CLICKS',
+			'CALL_CLICKS',
+			'BUSINESS_DIRECTION_REQUESTS'
+		];
+
+		// Build query string — the API accepts repeated dailyMetric params
+		const params = new URLSearchParams();
+		for (const m of metrics) params.append('dailyMetrics', m);
+		params.set('dailyRange.start_date.year', String(startYear));
+		params.set('dailyRange.start_date.month', String(startMonth));
+		params.set('dailyRange.start_date.day', String(startDay));
+		params.set('dailyRange.end_date.year', String(endYear));
+		params.set('dailyRange.end_date.month', String(endMonth));
+		params.set('dailyRange.end_date.day', String(endDay));
+
+		try {
+			const resp = await fetch(
+				`${GBP_PERFORMANCE_URL}/${locationName}:fetchMultiDailyMetricsTimeSeries?${params}`,
+				{ headers: { Authorization: `Bearer ${accessToken}` } }
+			);
+
+			if (!resp.ok) {
+				const err = await resp.text();
+				console.error('[google] fetchInsights error:', resp.status, err);
+				return [];
+			}
+
+			const data = await resp.json() as GbpMultiDailyMetricsResponse;
+			return aggregateGbpMetrics(data);
+		} catch (err) {
+			console.error('[google] fetchInsights network error:', err);
+			return [];
+		}
+	}
+}
+
+// ─── GBP Performance API types & helpers ─────────────────────────────────────
+
+interface GbpDateValue {
+	date: { year: number; month: number; day: number };
+	value: string; // API returns numeric strings
+}
+
+interface GbpDailyTimeSeries {
+	dailyMetric: string;
+	dailySubEntityType?: unknown;
+	timeSeries: { datedValues: GbpDateValue[] };
+}
+
+interface GbpMultiDailyMetricsResponse {
+	multiDailyMetricTimeSeries?: Array<{
+		dailyMetricTimeSeries: GbpDailyTimeSeries[];
+	}>;
+}
+
+export interface GbpDailyMetric {
+	date: string; // "YYYY-MM-DD"
+	impressions: number;
+	websiteClicks: number;
+	callClicks: number;
+	directionRequests: number;
+}
+
+/**
+ * Aggregate the raw per-metric time-series response into per-day totals.
+ */
+function aggregateGbpMetrics(data: GbpMultiDailyMetricsResponse): GbpDailyMetric[] {
+	const byDate = new Map<string, GbpDailyMetric>();
+
+	const ensure = (dateStr: string): GbpDailyMetric => {
+		if (!byDate.has(dateStr)) {
+			byDate.set(dateStr, { date: dateStr, impressions: 0, websiteClicks: 0, callClicks: 0, directionRequests: 0 });
+		}
+		return byDate.get(dateStr)!;
+	};
+
+	for (const group of data.multiDailyMetricTimeSeries ?? []) {
+		for (const series of group.dailyMetricTimeSeries ?? []) {
+			const { dailyMetric, timeSeries } = series;
+			for (const dv of timeSeries?.datedValues ?? []) {
+				const { year, month, day } = dv.date;
+				const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+				const row = ensure(dateStr);
+				const val = parseInt(dv.value ?? '0', 10) || 0;
+
+				if (
+					dailyMetric === 'BUSINESS_IMPRESSIONS_DESKTOP_MAPS' ||
+					dailyMetric === 'BUSINESS_IMPRESSIONS_DESKTOP_SEARCH' ||
+					dailyMetric === 'BUSINESS_IMPRESSIONS_MOBILE_MAPS' ||
+					dailyMetric === 'BUSINESS_IMPRESSIONS_MOBILE_SEARCH'
+				) {
+					row.impressions += val;
+				} else if (dailyMetric === 'WEBSITE_CLICKS') {
+					row.websiteClicks += val;
+				} else if (dailyMetric === 'CALL_CLICKS') {
+					row.callClicks += val;
+				} else if (dailyMetric === 'BUSINESS_DIRECTION_REQUESTS') {
+					row.directionRequests += val;
+				}
+			}
+		}
+	}
+
+	return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
 }
 
 /** Singleton — instantiated lazily to defer env-var check to first use */
