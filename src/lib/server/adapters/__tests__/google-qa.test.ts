@@ -351,3 +351,93 @@ describe('hasOwnerAnswer detection', () => {
 		expect(hasOwner).toBe(false);
 	});
 });
+
+// ─── externalId validation helpers (mirror adapter private methods) ───────────
+// Each segment uses [^/\s]+ to disallow embedded slashes and whitespace,
+// which prevents both extra path segments and HTTP header injection.
+
+function isValidQuestionId(externalId: string): boolean {
+	return /^accounts\/[^/\s]+\/locations\/[^/\s]+\/questions\/[^/\s]+$/.test(externalId);
+}
+
+function isValidAnswerId(externalId: string): boolean {
+	return /^accounts\/[^/\s]+\/locations\/[^/\s]+\/questions\/[^/\s]+\/answers\/[^/\s]+$/.test(externalId);
+}
+
+// ─── Tests ────────────────────────────────────────────────────────────────────
+
+describe('GBP externalId validation — question IDs', () => {
+	it('accepts valid question resource name', () => {
+		expect(isValidQuestionId('accounts/123/locations/456/questions/789')).toBe(true);
+	});
+
+	it('accepts question resource name with alphanumeric segments', () => {
+		expect(isValidQuestionId('accounts/abc123/locations/def456/questions/ghi789')).toBe(true);
+	});
+
+	it('rejects answer resource name passed as question ID (extra segments)', () => {
+		expect(isValidQuestionId('accounts/123/locations/456/questions/789/answers/abc')).toBe(false);
+	});
+
+	it('rejects empty string', () => {
+		expect(isValidQuestionId('')).toBe(false);
+	});
+
+	it('rejects trailing path injection after question segment', () => {
+		expect(isValidQuestionId('accounts/123/locations/456/questions/789/../../../other')).toBe(false);
+	});
+
+	it('rejects bare location name (missing questions segment)', () => {
+		expect(isValidQuestionId('accounts/123/locations/456')).toBe(false);
+	});
+
+	it('rejects newline injection in question segment', () => {
+		expect(isValidQuestionId('accounts/123/locations/456/questions/789\nHTTP/1.1')).toBe(false);
+	});
+
+	it('rejects space in segment', () => {
+		expect(isValidQuestionId('accounts/123/locations/456/questions/789 evil')).toBe(false);
+	});
+
+	it('rejects completely arbitrary string', () => {
+		expect(isValidQuestionId('../../etc/passwd')).toBe(false);
+	});
+});
+
+describe('GBP externalId validation — answer IDs', () => {
+	it('accepts valid answer resource name', () => {
+		expect(isValidAnswerId('accounts/123/locations/456/questions/789/answers/abc')).toBe(true);
+	});
+
+	it('accepts answer resource name with alphanumeric segments', () => {
+		expect(isValidAnswerId('accounts/abc/locations/def/questions/ghi/answers/jkl')).toBe(true);
+	});
+
+	it('rejects question resource name (missing answers segment)', () => {
+		expect(isValidAnswerId('accounts/123/locations/456/questions/789')).toBe(false);
+	});
+
+	it('rejects empty string', () => {
+		expect(isValidAnswerId('')).toBe(false);
+	});
+
+	it('rejects trailing path injection after answer segment', () => {
+		expect(isValidAnswerId('accounts/123/locations/456/questions/789/answers/abc/../../../other')).toBe(false);
+	});
+
+	it('rejects bare location name', () => {
+		expect(isValidAnswerId('accounts/123/locations/456')).toBe(false);
+	});
+
+	it('rejects newline injection in answer segment', () => {
+		expect(isValidAnswerId('accounts/123/locations/456/questions/789/answers/abc\nHTTP/1.1')).toBe(false);
+	});
+
+	it('rejects space in segment', () => {
+		expect(isValidAnswerId('accounts/123/locations/456/questions/789/answers/abc evil')).toBe(false);
+	});
+
+	it('rejects completely arbitrary string', () => {
+		expect(isValidAnswerId('../../etc/passwd')).toBe(false);
+	});
+});

@@ -604,6 +604,24 @@ export class GoogleAdapter implements PlatformAdapter {
 	// ─── Q&A ──────────────────────────────────────────────────────────────────
 
 	/**
+	 * Validate that an externalId matches the expected GBP question resource pattern.
+	 * Pattern: accounts/{id}/locations/{id}/questions/{id}
+	 * Each segment must be non-empty and must not contain slashes or whitespace.
+	 */
+	private isValidQuestionId(externalId: string): boolean {
+		return /^accounts\/[^/\s]+\/locations\/[^/\s]+\/questions\/[^/\s]+$/.test(externalId);
+	}
+
+	/**
+	 * Validate that an externalId matches the expected GBP answer resource pattern.
+	 * Pattern: accounts/{id}/locations/{id}/questions/{id}/answers/{id}
+	 * Each segment must be non-empty and must not contain slashes or whitespace.
+	 */
+	private isValidAnswerId(externalId: string): boolean {
+		return /^accounts\/[^/\s]+\/locations\/[^/\s]+\/questions\/[^/\s]+\/answers\/[^/\s]+$/.test(externalId);
+	}
+
+	/**
 	 * Fetch all questions (and their top answers) for a GBP location.
 	 * Paginates through all pages.
 	 *
@@ -660,6 +678,9 @@ export class GoogleAdapter implements PlatformAdapter {
 		text: string,
 		credentials: AdapterCredentials
 	): Promise<QuestionAnswerResult> {
+		if (!this.isValidQuestionId(questionExternalId)) {
+			return { success: false, error: 'Invalid resource ID' };
+		}
 		const { accessToken } = credentials;
 		if (!accessToken) return { success: false, error: 'Missing access token' };
 
@@ -697,6 +718,9 @@ export class GoogleAdapter implements PlatformAdapter {
 		text: string,
 		credentials: AdapterCredentials
 	): Promise<QuestionAnswerResult> {
+		if (!this.isValidAnswerId(answerExternalId)) {
+			return { success: false, error: 'Invalid resource ID' };
+		}
 		const { accessToken } = credentials;
 		if (!accessToken) return { success: false, error: 'Missing access token' };
 
@@ -731,6 +755,9 @@ export class GoogleAdapter implements PlatformAdapter {
 		answerExternalId: string,
 		credentials: AdapterCredentials
 	): Promise<QuestionAnswerResult> {
+		if (!this.isValidAnswerId(answerExternalId)) {
+			return { success: false, error: 'Invalid resource ID' };
+		}
 		const { accessToken } = credentials;
 		if (!accessToken) return { success: false, error: 'Missing access token' };
 
