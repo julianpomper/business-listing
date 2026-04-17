@@ -108,6 +108,46 @@ export interface SuppressionResult {
 	error?: string;
 }
 
+/** An author on a Q&A item (question or answer) */
+export interface QAAuthor {
+	displayName?: string;
+	profilePhotoUrl?: string;
+	/** MERCHANT = business owner, REGULAR_USER = customer */
+	type: 'MERCHANT' | 'REGULAR_USER';
+}
+
+/** A question fetched from Google Business Profile Q&A */
+export interface AdapterQuestion {
+	/** Platform-native question name (e.g. "accounts/.../locations/.../questions/abc") */
+	externalId: string;
+	author: QAAuthor;
+	upvoteCount: number;
+	text: string;
+	totalAnswerCount: number;
+	/** Top answers returned inline by the API (up to 5) */
+	topAnswers: AdapterAnswer[];
+	createdAt?: Date;
+	updatedAt?: Date;
+}
+
+/** An answer to a Q&A question */
+export interface AdapterAnswer {
+	/** Platform-native answer name */
+	externalId: string;
+	author: QAAuthor;
+	upvoteCount: number;
+	text: string;
+	createdAt?: Date;
+	updatedAt?: Date;
+}
+
+export interface QuestionAnswerResult {
+	success: boolean;
+	/** The created/updated answer's external ID */
+	externalId?: string;
+	error?: string;
+}
+
 export interface OAuthTokens {
 	accessToken: string;
 	refreshToken?: string;

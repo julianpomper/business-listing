@@ -18,3 +18,4 @@ export * from './hour_templates.js';
 export * from './listing_change_events.js';
 export * from './location_analytics.js';
 export * from './duplicate_listings.js';
+export * from './google_questions.js';

@@ -8,7 +8,7 @@
 	import ValidationWarnings from '$lib/components/ValidationWarnings.svelte';
 
 	let { data } = $props();
-	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems, health, assignedLabels, allLabels, recentAuditLogs, hours, hourTemplates, validationReport, pendingChangeEvents, activeDuplicates } = $derived(data);
+	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems, health, assignedLabels, allLabels, recentAuditLogs, hours, hourTemplates, validationReport, pendingChangeEvents, activeDuplicates, recentQuestions, unansweredQuestionsCount } = $derived(data);
 
 	// ── Protection / change events ────────────────────────────────────────────────
 	let changeEvents = $state<typeof pendingChangeEvents>(pendingChangeEvents);
@@ -210,6 +210,7 @@
 		}
 	}
 
+
 	const gradeConfig = {
 		excellent: { bar: 'bg-green-500', text: 'text-green-700', bg: 'bg-green-50', label: 'Excellent' },
 		good:      { bar: 'bg-blue-500',  text: 'text-blue-700',  bg: 'bg-blue-50',  label: 'Good' },
@@ -289,6 +290,79 @@
 		failed: 'text-red-600 bg-red-50',
 		cancelled: 'text-gray-500 bg-gray-50'
 	};
+
+	// Q&A state
+	let answeringQuestion = $state<string | null>(null);
+	let answerText = $state('');
+	let answerLoading = $state(false);
+	let qaFilter = $state<'all' | 'unanswered'>('all');
+
+	async function syncQuestions() {
+		const res = await fetch(`/api/locations/${location.id}/questions`, { method: 'POST' });
+		if (res.ok) {
+			const body = await res.json();
+			showToast(`Synced ${body.data.synced} question(s)`, 'success');
+			await invalidateAll();
+		} else {
+			showToast('Failed to sync Q&A', 'error');
+		}
+	}
+
+	async function loadSuggestedAnswer(questionId: string) {
+		const res = await fetch(
+			`/api/locations/${location.id}/questions/${questionId}/answers?suggested=true`
+		);
+		if (res.ok) {
+			const body = await res.json();
+			if (body.data.suggested) answerText = body.data.suggested;
+		}
+	}
+
+	async function submitAnswer(questionId: string, existingAnswerId: string | null) {
+		if (!answerText.trim()) return;
+		answerLoading = true;
+		try {
+			const method = existingAnswerId ? 'PATCH' : 'POST';
+			const res = await fetch(
+				`/api/locations/${location.id}/questions/${questionId}/answers`,
+				{
+					method,
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ text: answerText.trim() })
+				}
+			);
+			if (res.ok) {
+				showToast(existingAnswerId ? 'Answer updated' : 'Answer posted', 'success');
+				answeringQuestion = null;
+				answerText = '';
+				await invalidateAll();
+			} else {
+				const body = await res.json().catch(() => ({}));
+				showToast(body.error ?? 'Failed to post answer', 'error');
+			}
+		} finally {
+			answerLoading = false;
+		}
+	}
+
+	async function deleteAnswer(questionId: string) {
+		const res = await fetch(
+			`/api/locations/${location.id}/questions/${questionId}/answers`,
+			{ method: 'DELETE' }
+		);
+		if (res.ok) {
+			showToast('Answer deleted', 'success');
+			await invalidateAll();
+		} else {
+			showToast('Failed to delete answer', 'error');
+		}
+	}
+
+	const filteredQuestions = $derived(
+		qaFilter === 'unanswered'
+			? recentQuestions.filter((q) => !q.hasOwnerAnswer)
+			: recentQuestions
+	);
 </script>
 
 <svelte:head>
@@ -691,6 +765,171 @@
 					{#if reviewStats.total > 10}
 						<div class="mt-4 text-center">
 							<p class="text-xs text-gray-400">Showing 10 of {reviewStats.total} reviews</p>
+						</div>
+					{/if}
+				{/if}
+			</div>
+		</div>
+
+		<!-- Google Q&A section -->
+		<div class="lg:col-span-2">
+			<div class="bg-white border border-gray-200 rounded-xl p-6">
+				<div class="flex items-center justify-between mb-4">
+					<div>
+						<h2 class="text-base font-semibold text-gray-900">Google Q&amp;A</h2>
+						{#if unansweredQuestionsCount > 0}
+							<p class="text-xs text-amber-600 mt-0.5">
+								{unansweredQuestionsCount} unanswered question{unansweredQuestionsCount === 1 ? '' : 's'}
+							</p>
+						{/if}
+					</div>
+					<div class="flex items-center gap-2">
+						<!-- Filter toggle -->
+						{#if recentQuestions.length > 0}
+							<div class="flex items-center gap-1 text-xs border border-gray-200 rounded-lg overflow-hidden">
+								<button
+									onclick={() => (qaFilter = 'all')}
+									class="px-2.5 py-1.5 transition-colors {qaFilter === 'all' ? 'bg-gray-100 font-medium text-gray-900' : 'text-gray-500 hover:bg-gray-50'}"
+								>All</button>
+								<button
+									onclick={() => (qaFilter = 'unanswered')}
+									class="px-2.5 py-1.5 transition-colors {qaFilter === 'unanswered' ? 'bg-amber-50 font-medium text-amber-700' : 'text-gray-500 hover:bg-gray-50'}"
+								>Unanswered</button>
+							</div>
+						{/if}
+						<button
+							onclick={syncQuestions}
+							class="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+						>
+							<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+							</svg>
+							Sync Q&amp;A
+						</button>
+					</div>
+				</div>
+
+				{#if recentQuestions.length === 0}
+					<div class="text-center py-8">
+						<svg class="w-8 h-8 text-gray-300 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+						</svg>
+						<p class="text-sm text-gray-400">No Q&amp;A yet. Click "Sync Q&amp;A" to pull questions from Google Business Profile.</p>
+					</div>
+				{:else if filteredQuestions.length === 0}
+					<p class="text-sm text-gray-400 text-center py-6">No unanswered questions — all caught up!</p>
+				{:else}
+					<div class="space-y-4">
+						{#each filteredQuestions as question}
+							{@const ownerAnswer = question.answers.find((a) => a.isOwnerAnswer)}
+							<div class="border border-gray-100 rounded-lg p-4">
+								<!-- Question -->
+								<div class="flex items-start gap-3">
+									{#if question.authorPhotoUrl}
+										<img src={question.authorPhotoUrl} alt={question.authorName ?? 'Asker'} class="w-7 h-7 rounded-full object-cover shrink-0 mt-0.5" />
+									{:else}
+										<div class="w-7 h-7 bg-gray-200 rounded-full flex items-center justify-center shrink-0 mt-0.5">
+											<span class="text-gray-500 text-xs font-medium">{question.authorName?.[0]?.toUpperCase() ?? '?'}</span>
+										</div>
+									{/if}
+									<div class="flex-1 min-w-0">
+										<div class="flex items-center gap-2 flex-wrap">
+											<span class="text-sm font-medium text-gray-900">{question.authorName ?? 'Customer'}</span>
+											{#if question.questionCreatedAt}
+												<span class="text-xs text-gray-400">{new Date(question.questionCreatedAt).toLocaleDateString()}</span>
+											{/if}
+											{#if question.upvoteCount > 0}
+												<span class="text-xs text-gray-400">▲ {question.upvoteCount}</span>
+											{/if}
+											{#if !question.hasOwnerAnswer}
+												<span class="text-xs px-1.5 py-0.5 bg-amber-50 text-amber-700 rounded">Unanswered</span>
+											{/if}
+										</div>
+										<p class="mt-1 text-sm text-gray-800">{question.text}</p>
+
+										<!-- Existing owner answer -->
+										{#if ownerAnswer}
+											<div class="mt-2 pl-3 border-l-2 border-blue-200">
+												<p class="text-xs text-blue-600 font-medium mb-0.5">Owner answer</p>
+												<p class="text-sm text-gray-700">{ownerAnswer.text}</p>
+											</div>
+										{/if}
+
+										<!-- Other answers (non-owner) -->
+										{#each question.answers.filter((a) => !a.isOwnerAnswer).slice(0, 2) as ans}
+											<div class="mt-2 pl-3 border-l-2 border-gray-100">
+												<p class="text-xs text-gray-500 font-medium mb-0.5">{ans.authorName ?? 'Community'}</p>
+												<p class="text-sm text-gray-600">{ans.text}</p>
+											</div>
+										{/each}
+
+										<!-- Answer compose / edit area -->
+										{#if answeringQuestion === question.id}
+											<div class="mt-3">
+												<textarea
+													bind:value={answerText}
+													rows="3"
+													placeholder="Write your answer…"
+													class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+												></textarea>
+												<div class="flex gap-2 mt-2">
+													<button
+														onclick={() => submitAnswer(question.id, ownerAnswer?.id ?? null)}
+														disabled={answerLoading}
+														class="px-3 py-1.5 bg-blue-600 text-white text-xs font-medium rounded-lg hover:bg-blue-700 disabled:opacity-50 transition-colors"
+													>
+														{answerLoading ? 'Posting…' : ownerAnswer ? 'Update answer' : 'Post answer'}
+													</button>
+													<button
+														onclick={() => { answeringQuestion = null; answerText = ''; }}
+														class="px-3 py-1.5 text-xs text-gray-600 hover:text-gray-900 transition-colors"
+													>
+														Cancel
+													</button>
+												</div>
+											</div>
+										{/if}
+									</div>
+
+									<!-- Actions -->
+									<div class="flex items-center gap-1 shrink-0">
+										{#if !ownerAnswer}
+											<button
+												onclick={async () => {
+													answeringQuestion = question.id;
+													answerText = '';
+													await loadSuggestedAnswer(question.id);
+												}}
+												class="text-xs text-blue-600 hover:text-blue-700 px-2 py-1 rounded hover:bg-blue-50 transition-colors"
+											>
+												Answer
+											</button>
+										{:else if answeringQuestion !== question.id}
+											<button
+												onclick={() => { answeringQuestion = question.id; answerText = ownerAnswer.text; }}
+												class="text-xs text-gray-500 hover:text-gray-700 px-2 py-1 rounded hover:bg-gray-50 transition-colors"
+											>
+												Edit
+											</button>
+											<button
+												onclick={() => deleteAnswer(question.id)}
+												class="text-xs text-red-500 hover:text-red-700 px-2 py-1 rounded hover:bg-red-50 transition-colors"
+											>
+												Delete
+											</button>
+										{/if}
+									</div>
+								</div>
+							</div>
+						{/each}
+					</div>
+
+					{#if recentQuestions.length >= 10}
+						<div class="mt-4 text-center">
+							<a
+								href="/api/locations/{location.id}/questions"
+								class="text-xs text-blue-600 hover:underline"
+							>View all questions</a>
 						</div>
 					{/if}
 				{/if}

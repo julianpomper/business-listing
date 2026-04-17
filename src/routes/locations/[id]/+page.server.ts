@@ -13,7 +13,9 @@ import {
 	openingHours,
 	hourTemplates,
 	listingChangeEvents,
-	duplicateListings
+	duplicateListings,
+	googleQuestions,
+	googleAnswers
 } from '$lib/server/db/schema/index.js';
 import { eq, and, desc, count, avg, asc, inArray } from 'drizzle-orm';
 import { error } from '@sveltejs/kit';
@@ -34,7 +36,7 @@ export const load = async (event: ServerLoadEvent) => {
 
 	if (!location) throw error(404, 'Location not found');
 
-	const [listings, recentJobs, reviewStats, recentReviews, mediaItems, healthReport, assignedLabelRows, allLabels, recentAuditLogs, locationHours, templates, recentChangeEvents, activeDuplicates] = await Promise.all([
+	const [listings, recentJobs, reviewStats, recentReviews, mediaItems, healthReport, assignedLabelRows, allLabels, recentAuditLogs, locationHours, templates, recentChangeEvents, activeDuplicates, recentQuestions, unansweredCount] = await Promise.all([
 		db.select().from(platformListings).where(eq(platformListings.locationId, id)),
 		db
 			.select()
@@ -129,8 +131,42 @@ export const load = async (event: ServerLoadEvent) => {
 					inArray(duplicateListings.status, ['detected', 'confirmed', 'error'])
 				)
 			)
-			.orderBy(desc(duplicateListings.detectedAt))
+			.orderBy(desc(duplicateListings.detectedAt)),
+		// Load recent Q&A questions (latest 10)
+		db
+			.select()
+			.from(googleQuestions)
+			.where(eq(googleQuestions.locationId, id))
+			.orderBy(desc(googleQuestions.questionCreatedAt))
+			.limit(10),
+		// Count unanswered questions
+		db
+			.select({ total: count() })
+			.from(googleQuestions)
+			.where(and(eq(googleQuestions.locationId, id), eq(googleQuestions.hasOwnerAnswer, false)))
 	]);
+
+	// Attach answers to each question
+	const questionIds = recentQuestions.map((q) => q.id);
+	const allAnswers =
+		questionIds.length > 0
+			? await db
+					.select()
+					.from(googleAnswers)
+					.where(inArray(googleAnswers.questionId, questionIds))
+			: [];
+
+	const answersMap = new Map<string, typeof allAnswers>();
+	for (const a of allAnswers) {
+		const list = answersMap.get(a.questionId) ?? [];
+		list.push(a);
+		answersMap.set(a.questionId, list);
+	}
+
+	const questionsWithAnswers = recentQuestions.map((q) => ({
+		...q,
+		answers: answersMap.get(q.id) ?? []
+	}));
 
 	// Attach presigned URLs to media items (1 hour TTL)
 	const mediaWithUrls = await Promise.all(
@@ -189,6 +225,8 @@ export const load = async (event: ServerLoadEvent) => {
 			...e,
 			fieldDiffs: JSON.parse(e.fieldDiffs)
 		})),
-		activeDuplicates
+		activeDuplicates,
+		recentQuestions: questionsWithAnswers,
+		unansweredQuestionsCount: Number(unansweredCount[0]?.total ?? 0)
 	};
 };

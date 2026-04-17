@@ -21,7 +21,10 @@ import type {
 	MediaUploadResult,
 	OAuthTokens,
 	SyncResult,
-	ReviewReplyResult
+	ReviewReplyResult,
+	AdapterQuestion,
+	AdapterAnswer,
+	QuestionAnswerResult
 } from '../types.js';
 import { RateLimiter } from './rate-limiter.js';
 
@@ -596,6 +599,194 @@ export class GoogleAdapter implements PlatformAdapter {
 			console.error('[google] uploadMedia network error:', err);
 			return { success: false, error: 'Network error uploading media' };
 		}
+	}
+
+	// ─── Q&A ──────────────────────────────────────────────────────────────────
+
+	/**
+	 * Fetch all questions (and their top answers) for a GBP location.
+	 * Paginates through all pages.
+	 *
+	 * API: GET https://mybusiness.googleapis.com/v4/{locationName}/questions
+	 * Docs: https://developers.google.com/my-business/reference/rest/v4/accounts.locations.questions/list
+	 */
+	async fetchQuestions(
+		externalId: string,
+		credentials: AdapterCredentials
+	): Promise<AdapterQuestion[]> {
+		const { accessToken } = credentials;
+		if (!accessToken) return [];
+
+		const results: AdapterQuestion[] = [];
+		let pageToken: string | undefined;
+
+		do {
+			const url = new URL(
+				`https://mybusiness.googleapis.com/v4/${externalId}/questions`
+			);
+			url.searchParams.set('pageSize', '100');
+			// Return up to 5 top answers inline per question (API max)
+			url.searchParams.set('answersPerQuestion', '5');
+			if (pageToken) url.searchParams.set('pageToken', pageToken);
+
+			try {
+				const resp = await fetch(url.toString(), {
+					headers: { Authorization: `Bearer ${accessToken}` }
+				});
+				if (!resp.ok) break;
+
+				const data = await resp.json();
+				const questions = (data.questions ?? []) as Record<string, unknown>[];
+				for (const q of questions) {
+					results.push(this.gbpToQuestion(q));
+				}
+				pageToken = data.nextPageToken as string | undefined;
+			} catch {
+				break;
+			}
+		} while (pageToken);
+
+		return results;
+	}
+
+	/**
+	 * Post the business owner's answer to a question.
+	 * Each location can have at most one owner answer per question.
+	 *
+	 * API: POST https://mybusiness.googleapis.com/v4/{questionName}/answers/
+	 */
+	async answerQuestion(
+		questionExternalId: string,
+		text: string,
+		credentials: AdapterCredentials
+	): Promise<QuestionAnswerResult> {
+		const { accessToken } = credentials;
+		if (!accessToken) return { success: false, error: 'Missing access token' };
+
+		try {
+			const resp = await fetch(
+				`https://mybusiness.googleapis.com/v4/${questionExternalId}/answers/`,
+				{
+					method: 'POST',
+					headers: {
+						Authorization: `Bearer ${accessToken}`,
+						'Content-Type': 'application/json'
+					},
+					body: JSON.stringify({ text })
+				}
+			);
+			if (!resp.ok) {
+				const err = await resp.text();
+				return { success: false, error: `GBP answer failed: ${resp.status} ${err}` };
+			}
+			const data = await resp.json() as { name?: string };
+			return { success: true, externalId: data.name };
+		} catch (err) {
+			return { success: false, error: String(err) };
+		}
+	}
+
+	/**
+	 * Update an existing owner answer on a question.
+	 * Uses PATCH on the specific answer resource.
+	 *
+	 * API: PATCH https://mybusiness.googleapis.com/v4/{answerName}
+	 */
+	async updateAnswer(
+		answerExternalId: string,
+		text: string,
+		credentials: AdapterCredentials
+	): Promise<QuestionAnswerResult> {
+		const { accessToken } = credentials;
+		if (!accessToken) return { success: false, error: 'Missing access token' };
+
+		try {
+			const resp = await fetch(
+				`https://mybusiness.googleapis.com/v4/${answerExternalId}`,
+				{
+					method: 'PATCH',
+					headers: {
+						Authorization: `Bearer ${accessToken}`,
+						'Content-Type': 'application/json'
+					},
+					body: JSON.stringify({ text })
+				}
+			);
+			if (!resp.ok) {
+				const err = await resp.text();
+				return { success: false, error: `GBP update answer failed: ${resp.status} ${err}` };
+			}
+			return { success: true, externalId: answerExternalId };
+		} catch (err) {
+			return { success: false, error: String(err) };
+		}
+	}
+
+	/**
+	 * Delete the owner answer from a question.
+	 *
+	 * API: DELETE https://mybusiness.googleapis.com/v4/{answerName}
+	 */
+	async deleteAnswer(
+		answerExternalId: string,
+		credentials: AdapterCredentials
+	): Promise<QuestionAnswerResult> {
+		const { accessToken } = credentials;
+		if (!accessToken) return { success: false, error: 'Missing access token' };
+
+		try {
+			const resp = await fetch(
+				`https://mybusiness.googleapis.com/v4/${answerExternalId}`,
+				{
+					method: 'DELETE',
+					headers: { Authorization: `Bearer ${accessToken}` }
+				}
+			);
+			if (!resp.ok && resp.status !== 404) {
+				const err = await resp.text();
+				return { success: false, error: `GBP delete answer failed: ${resp.status} ${err}` };
+			}
+			return { success: true };
+		} catch (err) {
+			return { success: false, error: String(err) };
+		}
+	}
+
+	// ─── Q&A mapping ─────────────────────────────────────────────────────────
+
+	private gbpToQuestion(q: Record<string, unknown>): AdapterQuestion {
+		const author = q.author as Record<string, string> | undefined;
+		const topAnswersRaw = (q.topAnswers ?? []) as Record<string, unknown>[];
+		return {
+			externalId: q.name as string,
+			author: {
+				displayName: author?.displayName,
+				profilePhotoUrl: author?.profilePhotoUrl,
+				type: (author?.type as 'MERCHANT' | 'REGULAR_USER') ?? 'REGULAR_USER'
+			},
+			upvoteCount: (q.upvoteCount as number) ?? 0,
+			text: q.text as string,
+			totalAnswerCount: (q.totalAnswerCount as number) ?? 0,
+			topAnswers: topAnswersRaw.map((a) => this.gbpToAnswer(a)),
+			createdAt: q.createTime ? new Date(q.createTime as string) : undefined,
+			updatedAt: q.updateTime ? new Date(q.updateTime as string) : undefined
+		};
+	}
+
+	private gbpToAnswer(a: Record<string, unknown>): AdapterAnswer {
+		const author = a.author as Record<string, string> | undefined;
+		return {
+			externalId: a.name as string,
+			author: {
+				displayName: author?.displayName,
+				profilePhotoUrl: author?.profilePhotoUrl,
+				type: (author?.type as 'MERCHANT' | 'REGULAR_USER') ?? 'REGULAR_USER'
+			},
+			upvoteCount: (a.upvoteCount as number) ?? 0,
+			text: a.text as string,
+			createdAt: a.createTime ? new Date(a.createTime as string) : undefined,
+			updatedAt: a.updateTime ? new Date(a.updateTime as string) : undefined
+		};
 	}
 }
 
