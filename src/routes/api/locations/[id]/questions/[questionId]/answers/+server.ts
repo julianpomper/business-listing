@@ -170,6 +170,15 @@ export async function POST(event: RequestEvent) {
 		);
 		if (!result.success) throw badRequest(result.error ?? 'Failed to post answer to Google');
 
+		// Guard: Google must return an externalId. Without it we cannot later update or
+		// delete the answer (the adapter validates the GBP resource name pattern before
+		// any URL construction, so a `local-*` placeholder would permanently block
+		// PATCH and DELETE). Fail fast instead of storing unusable data.
+		if (!result.externalId) {
+			console.error('[POST answers] Google returned success but no externalId — refusing to store answer without a valid resource name');
+			throw internalError();
+		}
+
 		const now = new Date();
 
 		// Store answer in DB
@@ -177,7 +186,7 @@ export async function POST(event: RequestEvent) {
 			.insert(googleAnswers)
 			.values({
 				questionId,
-				externalId: result.externalId ?? `local-${Date.now()}`,
+				externalId: result.externalId,
 				authorName: null,
 				authorPhotoUrl: null,
 				authorType: 'MERCHANT',
