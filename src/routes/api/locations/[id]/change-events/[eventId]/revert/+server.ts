@@ -8,14 +8,40 @@ import { db } from '$lib/server/db.js';
 import { locations, listingChangeEvents, platformListings } from '$lib/server/db/schema/index.js';
 import { syncQueue as syncQueueTable } from '$lib/server/db/schema/sync_queue.js';
 import { eq, and } from 'drizzle-orm';
-import { requireAuth } from '$lib/server/api/auth.js';
+import { requireRole } from '$lib/server/api/auth.js';
 import { notFound, internalError, badRequest } from '$lib/server/api/errors.js';
 import { enqueueSyncJob } from '$lib/server/queue/queues.js';
+import { checkRateLimit } from '$lib/server/api/rateLimiter.js';
 import type { Platform } from '$lib/server/adapters/types.js';
 
 export async function POST(event: RequestEvent) {
-	const user = requireAuth(event);
+	const user = requireRole(event, 'owner', 'admin', 'editor');
 	const { id, eventId } = event.params as { id: string; eventId: string };
+
+	// Rate limit: 5 revert requests per location per user per minute
+	const rl = await checkRateLimit({
+		key: `revert:${user.accountId}:${id}`,
+		limit: 5,
+		windowSecs: 60
+	});
+	if (!rl.allowed) {
+		return new Response(
+			JSON.stringify({
+				error: 'Too many revert requests. Please wait before retrying.',
+				retryAfter: rl.resetInSecs
+			}),
+			{
+				status: 429,
+				headers: {
+					'Content-Type': 'application/json',
+					'Retry-After': String(rl.resetInSecs),
+					'X-RateLimit-Limit': '5',
+					'X-RateLimit-Remaining': '0',
+					'X-RateLimit-Reset': String(Math.floor(Date.now() / 1000) + rl.resetInSecs)
+				}
+			}
+		);
+	}
 
 	try {
 		// Verify location ownership

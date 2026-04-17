@@ -91,6 +91,15 @@ const authedUser: AuthUser = {
 	role: 'admin'
 };
 
+const viewerUser: AuthUser = {
+	id: 'user-2',
+	accountId: ACCOUNT_ID,
+	keycloakId: 'kc-2',
+	email: 'viewer@example.com',
+	name: 'Viewer',
+	role: 'viewer'
+};
+
 const mockListing = {
 	id: LISTING_ID,
 	platform: 'google',
@@ -191,6 +200,12 @@ describe('PATCH /api/locations/[id]/protection', () => {
 		await expect(
 			PATCH(makeEvent({ user: null, body: { platform: 'google' } }))
 		).rejects.toMatchObject({ status: 401 });
+	});
+
+	it('returns 403 when user has viewer role', async () => {
+		await expect(
+			PATCH(makeEvent({ user: viewerUser, body: { platform: 'google', protectionEnabled: true } }))
+		).rejects.toMatchObject({ status: 403 });
 	});
 
 	it('returns 400 when platform is missing', async () => {

@@ -7,11 +7,11 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { db } from '$lib/server/db.js';
 import { locations, listingChangeEvents } from '$lib/server/db/schema/index.js';
 import { eq, and } from 'drizzle-orm';
-import { requireAuth } from '$lib/server/api/auth.js';
+import { requireRole } from '$lib/server/api/auth.js';
 import { notFound, internalError, badRequest } from '$lib/server/api/errors.js';
 
 export async function PATCH(event: RequestEvent) {
-	const user = requireAuth(event);
+	const user = requireRole(event, 'owner', 'admin', 'editor');
 	const { id, eventId } = event.params as { id: string; eventId: string };
 
 	let body: { status?: string };

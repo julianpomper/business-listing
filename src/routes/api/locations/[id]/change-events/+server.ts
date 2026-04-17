@@ -65,7 +65,6 @@ export async function GET(event: RequestEvent) {
 				status: listingChangeEvents.status,
 				revertedAt: listingChangeEvents.revertedAt,
 				revertedByUserName: users.name,
-				revertedByUserEmail: users.email,
 				notificationSentAt: listingChangeEvents.notificationSentAt,
 				detectedAt: listingChangeEvents.detectedAt,
 				createdAt: listingChangeEvents.createdAt

@@ -20,7 +20,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { db } from '$lib/server/db.js';
 import { locations, platformListings } from '$lib/server/db/schema/index.js';
 import { eq, and } from 'drizzle-orm';
-import { requireAuth } from '$lib/server/api/auth.js';
+import { requireAuth, requireRole } from '$lib/server/api/auth.js';
 import { notFound, internalError, badRequest } from '$lib/server/api/errors.js';
 import { enqueuePollJob } from '$lib/server/queue/queues.js';
 
@@ -57,7 +57,7 @@ export async function GET(event: RequestEvent) {
 }
 
 export async function PATCH(event: RequestEvent) {
-	const user = requireAuth(event);
+	const user = requireRole(event, 'owner', 'admin', 'editor');
 	const { id } = event.params as { id: string };
 
 	let body: {

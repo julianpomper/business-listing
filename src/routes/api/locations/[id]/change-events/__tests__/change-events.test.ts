@@ -16,6 +16,8 @@
  * - POST (revert) returns 400 if platform listing has no externalId
  * - POST (revert) enqueues a sync job and marks event as "reverted"
  * - Multi-tenant: cross-account events are inaccessible (404)
+ * - Viewer role gets 403 on all mutation endpoints
+ * - Rate limit: POST revert returns 429 when limit exceeded
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -55,6 +57,11 @@ const mockSelect = vi.fn();
 const mockUpdate = vi.fn();
 const mockInsert = vi.fn();
 const mockEnqueueSyncJob = vi.fn().mockResolvedValue(undefined);
+const mockCheckRateLimit = vi.fn().mockResolvedValue({ allowed: true, remaining: 4, resetInSecs: 60 });
+
+vi.mock('$lib/server/api/rateLimiter.js', () => ({
+	checkRateLimit: mockCheckRateLimit
+}));
 
 vi.mock('$lib/server/db.js', () => ({
 	db: {
@@ -122,6 +129,15 @@ const authedUser: AuthUser = {
 	role: 'admin'
 };
 
+const viewerUser: AuthUser = {
+	id: 'user-2',
+	accountId: ACCOUNT_ID,
+	keycloakId: 'kc-2',
+	email: 'viewer@example.com',
+	name: 'Viewer',
+	role: 'viewer'
+};
+
 const mockChangeEvent = {
 	id: EVENT_ID,
 	locationId: LOCATION_ID,
@@ -135,8 +151,7 @@ const mockChangeEvent = {
 	notificationSentAt: null,
 	detectedAt: new Date('2026-01-01'),
 	createdAt: new Date('2026-01-01'),
-	revertedByUserName: null,
-	revertedByUserEmail: null
+	revertedByUserName: null
 };
 
 function makeGetEvent(opts: {
@@ -284,6 +299,12 @@ describe('PATCH /api/locations/[id]/change-events/[eventId] (acknowledge)', () =
 		).rejects.toMatchObject({ status: 401 });
 	});
 
+	it('returns 403 when user has viewer role', async () => {
+		await expect(
+			PATCH(makePatchEvent({ user: viewerUser, body: { status: 'acknowledged' } }))
+		).rejects.toMatchObject({ status: 403 });
+	});
+
 	it('returns 400 when status is missing', async () => {
 		const res = await PATCH(makePatchEvent({ user: authedUser, body: {} }));
 		expect(res.status).toBe(400);
@@ -353,12 +374,26 @@ describe('POST /api/locations/[id]/change-events/[eventId]/revert', () => {
 		vi.resetModules();
 		vi.clearAllMocks();
 		mockInsert.mockReset();
+		mockCheckRateLimit.mockResolvedValue({ allowed: true, remaining: 4, resetInSecs: 60 });
 		const mod = await import('../[eventId]/revert/+server.js');
 		POST = mod.POST;
 	});
 
 	it('returns 401 when unauthenticated', async () => {
 		await expect(POST(makePostEvent({ user: null }))).rejects.toMatchObject({ status: 401 });
+	});
+
+	it('returns 403 when user has viewer role', async () => {
+		await expect(POST(makePostEvent({ user: viewerUser }))).rejects.toMatchObject({ status: 403 });
+	});
+
+	it('returns 429 when rate limit is exceeded', async () => {
+		mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, remaining: 0, resetInSecs: 45 });
+
+		const res = await POST(makePostEvent({ user: authedUser }));
+		expect(res.status).toBe(429);
+		expect(res.headers.get('Retry-After')).toBe('45');
+		expect(res.headers.get('X-RateLimit-Remaining')).toBe('0');
 	});
 
 	it('returns 404 when location is not owned by this account', async () => {
