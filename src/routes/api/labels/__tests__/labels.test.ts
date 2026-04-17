@@ -143,6 +143,11 @@ describe('POST /api/labels', () => {
 		await expect(POST(event)).rejects.toMatchObject({ status: 401 });
 	});
 
+	it('returns 403 for viewer role', async () => {
+		const event = makeEvent({ user: viewerUser, body: { name: 'Test' } });
+		await expect(POST(event)).rejects.toMatchObject({ status: 403 });
+	});
+
 	it('returns 400 when name is empty', async () => {
 		const event = makeEvent({ user: editorUser, body: { name: '' } });
 		await expect(POST(event)).rejects.toMatchObject({ status: 400 });

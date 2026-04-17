@@ -222,6 +222,11 @@ describe('DELETE /api/locations/:id/labels', () => {
 		({ DELETE } = await import('../[id]/labels/+server.js'));
 	});
 
+	it('returns 401 when unauthenticated', async () => {
+		const event = makeEvent({ user: null, params: { id: LOC_ID }, body: { labelIds: [LABEL_ID_1] } });
+		await expect(DELETE(event)).rejects.toMatchObject({ status: 401 });
+	});
+
 	it('returns 403 for viewer role', async () => {
 		const event = makeEvent({ user: viewerUser, params: { id: LOC_ID }, body: { labelIds: [LABEL_ID_1] } });
 		await expect(DELETE(event)).rejects.toMatchObject({ status: 403 });
@@ -322,6 +327,14 @@ describe('DELETE /api/locations/bulk-labels', () => {
 	beforeEach(async () => {
 		vi.resetAllMocks();
 		({ DELETE } = await import('../bulk-labels/+server.js'));
+	});
+
+	it('returns 401 when unauthenticated', async () => {
+		const event = makeEvent({
+			user: null,
+			body: { locationIds: [LOC_ID], labelIds: [LABEL_ID_1] }
+		});
+		await expect(DELETE(event)).rejects.toMatchObject({ status: 401 });
 	});
 
 	it('returns 403 for viewer role', async () => {
