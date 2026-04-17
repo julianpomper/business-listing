@@ -373,12 +373,6 @@ describe('POST /api/locations/[id]/reviews', () => {
 				from: () => ({
 					where: async () => [{ platform: 'google', externalId: 'accounts/123/locations/456' }]
 				})
-			})
-			// 4th select per review: check existing (none found)
-			.mockReturnValue({
-				from: () => ({
-					where: () => ({ limit: async () => [] }) // no existing review
-				})
 			});
 
 		mockGoogleFetchReviews.mockResolvedValue([
@@ -391,8 +385,11 @@ describe('POST /api/locations/[id]/reviews', () => {
 			}
 		]);
 
+		// New code uses onConflictDoNothing — mock must chain: insert().values().onConflictDoNothing()
 		mockInsert.mockReturnValue({
-			values: async () => {}
+			values: () => ({
+				onConflictDoNothing: async () => ({ rowCount: 1 })
+			})
 		});
 
 		const mod = await import('../[id]/reviews/+server.js');
@@ -402,6 +399,104 @@ describe('POST /api/locations/[id]/reviews', () => {
 		expect(response.status).toBe(202);
 		const body = await response.json();
 		expect(body.data.fetched).toBe(1);
+		expect(body.data.errors).toHaveLength(0);
+	});
+
+	it('does not count duplicate reviews (onConflictDoNothing returns rowCount 0)', async () => {
+		mockSelect
+			.mockReturnValueOnce({
+				from: () => ({
+					where: () => ({ limit: async () => [{ id: 'loc-1', accountId: 'acc-1' }] })
+				})
+			})
+			.mockReturnValueOnce({
+				from: () => ({
+					where: async () => [
+						{
+							platform: 'google',
+							status: 'active',
+							accessTokenEncrypted: 'token-enc',
+							refreshTokenEncrypted: null,
+							externalAccountId: null
+						}
+					]
+				})
+			})
+			.mockReturnValueOnce({
+				from: () => ({
+					where: async () => [{ platform: 'google', externalId: 'accounts/123/locations/456' }]
+				})
+			});
+
+		mockGoogleFetchReviews.mockResolvedValue([
+			{ externalId: 'review-dup', reviewerName: 'Bob', rating: 4, body: 'Good', reviewedAt: new Date() }
+		]);
+
+		// Simulate conflict: rowCount 0 means the row already existed and was skipped
+		mockInsert.mockReturnValue({
+			values: () => ({
+				onConflictDoNothing: async () => ({ rowCount: 0 })
+			})
+		});
+
+		const mod = await import('../[id]/reviews/+server.js');
+		const event = makeEvent({ user: editorUser, params: { id: 'loc-1' } });
+
+		const response = await mod.POST(event);
+		expect(response.status).toBe(202);
+		const body = await response.json();
+		// Duplicate was silently skipped — fetched should be 0, not 1
+		expect(body.data.fetched).toBe(0);
+		expect(body.data.errors).toHaveLength(0);
+	});
+
+	it('counts only newly inserted reviews when adapter returns a mix of new and duplicate', async () => {
+		mockSelect
+			.mockReturnValueOnce({
+				from: () => ({
+					where: () => ({ limit: async () => [{ id: 'loc-1', accountId: 'acc-1' }] })
+				})
+			})
+			.mockReturnValueOnce({
+				from: () => ({
+					where: async () => [
+						{
+							platform: 'google',
+							status: 'active',
+							accessTokenEncrypted: 'token-enc',
+							refreshTokenEncrypted: null,
+							externalAccountId: null
+						}
+					]
+				})
+			})
+			.mockReturnValueOnce({
+				from: () => ({
+					where: async () => [{ platform: 'google', externalId: 'accounts/123/locations/456' }]
+				})
+			});
+
+		mockGoogleFetchReviews.mockResolvedValue([
+			{ externalId: 'review-new', reviewerName: 'Alice', rating: 5, body: 'New!', reviewedAt: new Date() },
+			{ externalId: 'review-dup', reviewerName: 'Bob', rating: 3, body: 'Old', reviewedAt: new Date() }
+		]);
+
+		// First insert succeeds (new row), second is a conflict (duplicate)
+		mockInsert
+			.mockReturnValueOnce({
+				values: () => ({ onConflictDoNothing: async () => ({ rowCount: 1 }) })
+			})
+			.mockReturnValueOnce({
+				values: () => ({ onConflictDoNothing: async () => ({ rowCount: 0 }) })
+			});
+
+		const mod = await import('../[id]/reviews/+server.js');
+		const event = makeEvent({ user: editorUser, params: { id: 'loc-1' } });
+
+		const response = await mod.POST(event);
+		expect(response.status).toBe(202);
+		const body = await response.json();
+		expect(body.data.fetched).toBe(1); // only the new one counted
 		expect(body.data.errors).toHaveLength(0);
 	});
 
