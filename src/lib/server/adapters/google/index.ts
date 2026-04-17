@@ -672,7 +672,7 @@ export class GoogleAdapter implements PlatformAdapter {
 						Authorization: `Bearer ${accessToken}`,
 						'Content-Type': 'application/json'
 					},
-					body: JSON.stringify({ text })
+					body: JSON.stringify({ answer: { text } })
 				}
 			);
 			if (!resp.ok) {
@@ -709,7 +709,7 @@ export class GoogleAdapter implements PlatformAdapter {
 						Authorization: `Bearer ${accessToken}`,
 						'Content-Type': 'application/json'
 					},
-					body: JSON.stringify({ text })
+					body: JSON.stringify({ answer: { text } })
 				}
 			);
 			if (!resp.ok) {
@@ -788,7 +788,6 @@ export class GoogleAdapter implements PlatformAdapter {
 			updatedAt: a.updateTime ? new Date(a.updateTime as string) : undefined
 		};
 	}
-}
 
 	// ─── Performance Insights ────────────────────────────────────────────────────
 
