@@ -19,7 +19,8 @@ import {
 	platformListings,
 	platformConnections,
 	googleQuestions,
-	googleAnswers
+	googleAnswers,
+	auditLogs
 } from '$lib/server/db/schema/index.js';
 import { eq, and } from 'drizzle-orm';
 import { requireAuth } from '$lib/server/api/auth.js';
@@ -193,6 +194,21 @@ export async function POST(event: RequestEvent) {
 			.set({ hasOwnerAnswer: true, updatedAt: now })
 			.where(eq(googleQuestions.id, questionId));
 
+		// Audit log
+		db.insert(auditLogs)
+			.values({
+				accountId: user.accountId,
+				userId: user.id,
+				action: 'create',
+				entityType: 'google_answer',
+				entityId: answer.id,
+				after: JSON.stringify({ text: answer.text }),
+				metadata: JSON.stringify({ locationId, questionId }),
+				ipAddress: event.request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null,
+				userAgent: event.request.headers.get('user-agent') ?? null
+			})
+			.catch((err) => console.error('[audit] Failed to log qa_answer_created:', err));
+
 		return json({ data: answer }, { status: 201 });
 	} catch (err) {
 		if (err instanceof Response) throw err;
@@ -275,6 +291,22 @@ export async function PATCH(event: RequestEvent) {
 			.where(eq(googleAnswers.id, existingAnswer.id))
 			.returning();
 
+		// Audit log
+		db.insert(auditLogs)
+			.values({
+				accountId: user.accountId,
+				userId: user.id,
+				action: 'update',
+				entityType: 'google_answer',
+				entityId: existingAnswer.id,
+				before: JSON.stringify({ text: existingAnswer.text }),
+				after: JSON.stringify({ text: parsed.data.text }),
+				metadata: JSON.stringify({ locationId, questionId }),
+				ipAddress: event.request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null,
+				userAgent: event.request.headers.get('user-agent') ?? null
+			})
+			.catch((err) => console.error('[audit] Failed to log qa_answer_updated:', err));
+
 		return json({ data: updated });
 	} catch (err) {
 		if (err instanceof Response) throw err;
@@ -345,6 +377,21 @@ export async function DELETE(event: RequestEvent) {
 			.update(googleQuestions)
 			.set({ hasOwnerAnswer: false, updatedAt: now })
 			.where(eq(googleQuestions.id, questionId));
+
+		// Audit log
+		db.insert(auditLogs)
+			.values({
+				accountId: user.accountId,
+				userId: user.id,
+				action: 'delete',
+				entityType: 'google_answer',
+				entityId: existingAnswer.id,
+				before: JSON.stringify({ text: existingAnswer.text }),
+				metadata: JSON.stringify({ locationId, questionId }),
+				ipAddress: event.request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null,
+				userAgent: event.request.headers.get('user-agent') ?? null
+			})
+			.catch((err) => console.error('[audit] Failed to log qa_answer_deleted:', err));
 
 		return json({ data: { deleted: true } });
 	} catch (err) {

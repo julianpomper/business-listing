@@ -58,7 +58,8 @@ vi.mock('$lib/server/db/schema/index.js', () => ({
 		text: 'ga_text',
 		isOwnerAnswer: 'ga_isOwnerAnswer',
 		authoredByUserId: 'ga_authoredByUserId'
-	}
+	},
+	auditLogs: { id: 'al_id', accountId: 'al_accountId', userId: 'al_userId', action: 'al_action', entityType: 'al_entityType', entityId: 'al_entityId' }
 }));
 
 vi.mock('$lib/server/api/auth.js', () => ({
@@ -666,5 +667,97 @@ describe('POST /api/locations/[id]/questions (sync) — rate limit', () => {
 
 		const res = await POST(event).catch((r) => r);
 		expect(res.status).toBe(429);
+	});
+});
+
+describe('Audit log — Q&A answer mutations', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.mocked(requireAuth).mockReturnValue(makeUser());
+	});
+
+	it('writes audit log on successful POST answer', async () => {
+		const mockAnswer = { id: 'ans-uuid', text: 'Our answer.' };
+		const auditInsertChain = { values: vi.fn().mockReturnThis(), catch: vi.fn() };
+
+		mockSelect
+			.mockReturnValueOnce({ from: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), limit: vi.fn().mockResolvedValue([{ id: 'loc-uuid' }]) })
+			.mockReturnValueOnce({ from: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), limit: vi.fn().mockResolvedValue([{ id: 'q-uuid', externalId: 'ext-q', hasOwnerAnswer: false }]) })
+			.mockReturnValueOnce({ from: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), limit: vi.fn().mockResolvedValue([{ accessTokenEncrypted: 'enc-token' }]) });
+
+		mockInsert
+			.mockReturnValueOnce(buildInsertChain([mockAnswer]))
+			.mockReturnValueOnce(auditInsertChain);
+
+		mockUpdate.mockReturnValue(buildUpdateChain([]));
+
+		const { POST } = await import('../[id]/questions/[questionId]/answers/+server.js');
+		const event = makeEvent(
+			{ id: 'loc-uuid', questionId: 'q-uuid' },
+			'/api/locations/loc-uuid/questions/q-uuid/answers',
+			{ text: 'Our answer.' }
+		);
+
+		const res = await POST(event);
+		expect(res.status).toBe(201);
+		expect(mockInsert).toHaveBeenCalledTimes(2);
+		expect(auditInsertChain.values).toHaveBeenCalledWith(
+			expect.objectContaining({ action: 'create', entityType: 'google_answer', entityId: 'ans-uuid' })
+		);
+	});
+
+	it('writes audit log on successful PATCH answer', async () => {
+		const existingAnswer = { id: 'ans-uuid', externalId: 'ext-ans', text: 'Old answer.' };
+		const updatedAnswer = { id: 'ans-uuid', text: 'New answer.' };
+		const auditInsertChain = { values: vi.fn().mockReturnThis(), catch: vi.fn() };
+
+		mockSelect
+			.mockReturnValueOnce({ from: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), limit: vi.fn().mockResolvedValue([{ id: 'loc-uuid' }]) })
+			.mockReturnValueOnce({ from: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), limit: vi.fn().mockResolvedValue([{ id: 'q-uuid', externalId: 'ext-q', hasOwnerAnswer: true }]) })
+			.mockReturnValueOnce({ from: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), limit: vi.fn().mockResolvedValue([existingAnswer]) })
+			.mockReturnValueOnce({ from: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), limit: vi.fn().mockResolvedValue([{ accessTokenEncrypted: 'enc-token' }]) });
+
+		mockUpdate.mockReturnValue(buildUpdateChain([updatedAnswer]));
+		mockInsert.mockReturnValueOnce(auditInsertChain);
+
+		const { PATCH } = await import('../[id]/questions/[questionId]/answers/+server.js');
+		const event = makeEvent(
+			{ id: 'loc-uuid', questionId: 'q-uuid' },
+			'/api/locations/loc-uuid/questions/q-uuid/answers',
+			{ text: 'New answer.' }
+		);
+
+		const res = await PATCH(event);
+		expect(res.status).toBe(200);
+		expect(auditInsertChain.values).toHaveBeenCalledWith(
+			expect.objectContaining({ action: 'update', entityType: 'google_answer', entityId: 'ans-uuid' })
+		);
+	});
+
+	it('writes audit log on successful DELETE answer', async () => {
+		const existingAnswer = { id: 'ans-uuid', externalId: 'ext-ans', text: 'An answer.' };
+		const auditInsertChain = { values: vi.fn().mockReturnThis(), catch: vi.fn() };
+
+		mockSelect
+			.mockReturnValueOnce({ from: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), limit: vi.fn().mockResolvedValue([{ id: 'loc-uuid' }]) })
+			.mockReturnValueOnce({ from: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), limit: vi.fn().mockResolvedValue([{ id: 'q-uuid', externalId: 'ext-q', hasOwnerAnswer: true }]) })
+			.mockReturnValueOnce({ from: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), limit: vi.fn().mockResolvedValue([existingAnswer]) })
+			.mockReturnValueOnce({ from: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), limit: vi.fn().mockResolvedValue([{ accessTokenEncrypted: 'enc-token' }]) });
+
+		mockDelete.mockReturnValue(buildDeleteChain());
+		mockUpdate.mockReturnValue(buildUpdateChain([]));
+		mockInsert.mockReturnValueOnce(auditInsertChain);
+
+		const { DELETE } = await import('../[id]/questions/[questionId]/answers/+server.js');
+		const event = makeEvent(
+			{ id: 'loc-uuid', questionId: 'q-uuid' },
+			'/api/locations/loc-uuid/questions/q-uuid/answers'
+		);
+
+		const res = await DELETE(event);
+		expect(res.status).toBe(200);
+		expect(auditInsertChain.values).toHaveBeenCalledWith(
+			expect.objectContaining({ action: 'delete', entityType: 'google_answer', entityId: 'ans-uuid' })
+		);
 	});
 });
