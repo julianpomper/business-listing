@@ -371,12 +371,18 @@ export class FacebookAdapter implements PlatformAdapter {
 	}
 
 	async updateReply(
-		reviewExternalId: string,
-		replyText: string,
-		credentials: AdapterCredentials
+		_reviewExternalId: string,
+		_replyText: string,
+		_credentials: AdapterCredentials
 	): Promise<ReviewReplyResult> {
-		// Facebook Graph API does not support editing comments; post a new reply instead
-		return this.replyToReview(reviewExternalId, replyText, credentials);
+		// Facebook Graph API does not support editing comments. Delegating to
+		// replyToReview would silently create a duplicate comment, so we surface
+		// an explicit error instead. Callers should delete the existing reply
+		// and post a new one via replyToReview.
+		return {
+			success: false,
+			error: 'Facebook does not support editing review replies via API. Delete the existing reply and post a new one.'
+		};
 	}
 
 	async deleteReply(
