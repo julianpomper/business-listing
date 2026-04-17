@@ -7,7 +7,7 @@
 	import MediaGallery from '$lib/components/MediaGallery.svelte';
 
 	let { data } = $props();
-	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems, health, assignedLabels, allLabels, recentAuditLogs } = $derived(data);
+	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems, health, assignedLabels, allLabels, recentAuditLogs, hours, hourTemplates } = $derived(data);
 
 	// ── Labels ────────────────────────────────────────────────────────────────────
 	let showLabelPicker = $state(false);
@@ -104,6 +104,53 @@
 			} catch { /* ignore */ }
 		}
 		return null;
+	}
+
+	// ── Hours & template application ────────────────────────────────────────────
+	const DAY_NAMES_FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+	const regularHours = $derived((hours ?? []).filter((h: { type: string }) => h.type === 'regular'));
+	const specialHours = $derived((hours ?? []).filter((h: { type: string }) => h.type === 'special'));
+	const holidayHours = $derived((hours ?? []).filter((h: { type: string }) => h.type === 'holiday'));
+
+	function formatHourEntry(entry: { isClosed: boolean; is24Hours: boolean; openTime?: string | null; closeTime?: string | null }): string {
+		if (entry.isClosed) return 'Closed';
+		if (entry.is24Hours) return 'Open 24 hours';
+		if (entry.openTime && entry.closeTime) return `${entry.openTime} – ${entry.closeTime}`;
+		return '—';
+	}
+
+	let showApplyModal = $state(false);
+	let selectedTemplateId = $state('');
+	let applyMode = $state<'replace' | 'merge'>('replace');
+	let applyingTemplate = $state(false);
+
+	async function applyTemplate() {
+		if (!selectedTemplateId) return;
+		applyingTemplate = true;
+		try {
+			const res = await fetch(
+				`/api/hour-templates/${selectedTemplateId}/apply/${location.id}`,
+				{
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ mode: applyMode })
+				}
+			);
+			if (res.ok) {
+				showToast('Template applied successfully', 'success');
+				showApplyModal = false;
+				selectedTemplateId = '';
+				await invalidateAll();
+			} else {
+				const body = await res.json().catch(() => ({}));
+				showToast(body.error ?? 'Failed to apply template', 'error');
+			}
+		} catch {
+			showToast('Network error. Please try again.', 'error');
+		} finally {
+			applyingTemplate = false;
+		}
 	}
 
 	const gradeConfig = {
@@ -320,6 +367,84 @@
 						</div>
 					{/if}
 				</dl>
+			</div>
+
+			<!-- Opening hours -->
+			<div class="bg-white border border-gray-200 rounded-xl p-6">
+				<div class="flex items-center justify-between mb-4">
+					<h2 class="text-base font-semibold text-gray-900">Opening hours</h2>
+					{#if hourTemplates && hourTemplates.length > 0}
+						<button
+							onclick={() => (showApplyModal = true)}
+							class="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+						>
+							<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+							</svg>
+							Apply template
+						</button>
+					{/if}
+				</div>
+
+				{#if !hours || hours.length === 0}
+					<div class="text-center py-6">
+						<p class="text-sm text-gray-400">No hours set.</p>
+						{#if hourTemplates && hourTemplates.length > 0}
+							<button
+								onclick={() => (showApplyModal = true)}
+								class="mt-2 text-sm text-blue-600 hover:underline"
+							>
+								Apply a template to get started
+							</button>
+						{:else}
+							<a href="/settings/hour-templates" class="mt-2 block text-sm text-blue-600 hover:underline">
+								Create an hour template
+							</a>
+						{/if}
+					</div>
+				{:else}
+					<div class="space-y-4">
+						{#if regularHours.length > 0}
+							<div>
+								<h3 class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Regular</h3>
+								<div class="divide-y divide-gray-100 border border-gray-100 rounded-lg overflow-hidden">
+									{#each regularHours as entry}
+										<div class="flex items-center justify-between px-3 py-2 text-sm">
+											<span class="text-gray-700 w-24 shrink-0">{DAY_NAMES_FULL[entry.dayOfWeek ?? 0]}</span>
+											<span class="text-gray-500">{formatHourEntry(entry)}</span>
+										</div>
+									{/each}
+								</div>
+							</div>
+						{/if}
+						{#if specialHours.length > 0}
+							<div>
+								<h3 class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Special</h3>
+								<div class="divide-y divide-gray-100 border border-gray-100 rounded-lg overflow-hidden">
+									{#each specialHours as entry}
+										<div class="flex items-center justify-between px-3 py-2 text-sm">
+											<span class="text-gray-700">{entry.specialDate}{entry.label ? ` (${entry.label})` : ''}</span>
+											<span class="text-gray-500">{formatHourEntry(entry)}</span>
+										</div>
+									{/each}
+								</div>
+							</div>
+						{/if}
+						{#if holidayHours.length > 0}
+							<div>
+								<h3 class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Holidays</h3>
+								<div class="divide-y divide-gray-100 border border-gray-100 rounded-lg overflow-hidden">
+									{#each holidayHours as entry}
+										<div class="flex items-center justify-between px-3 py-2 text-sm">
+											<span class="text-gray-700">{entry.specialDate}{entry.label ? ` (${entry.label})` : ''}</span>
+											<span class="text-gray-500">{formatHourEntry(entry)}</span>
+										</div>
+									{/each}
+								</div>
+							</div>
+						{/if}
+					</div>
+				{/if}
 			</div>
 
 			<!-- Media gallery -->
@@ -732,6 +857,81 @@
 					class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
 				>
 					{isSavingLabels ? 'Saving…' : 'Save'}
+				</button>
+			</div>
+		</div>
+	</div>
+{/if}
+
+<!-- Apply template modal -->
+{#if showApplyModal}
+	<div class="fixed inset-0 z-50 flex items-center justify-center">
+		<button
+			class="absolute inset-0 bg-black/40"
+			onclick={() => (showApplyModal = false)}
+			aria-label="Close modal"
+		></button>
+		<div class="relative bg-white rounded-xl shadow-xl p-6 w-full max-w-md mx-4 z-10">
+			<h2 class="text-lg font-semibold text-gray-900 mb-4">Apply hour template</h2>
+
+			<div class="space-y-4">
+				<div>
+					<label class="block text-sm font-medium text-gray-700 mb-1">Template</label>
+					<select
+						bind:value={selectedTemplateId}
+						class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+					>
+						<option value="">Select a template…</option>
+						{#each hourTemplates ?? [] as tpl}
+							<option value={tpl.id}>{tpl.name}</option>
+						{/each}
+					</select>
+				</div>
+
+				<div>
+					<label class="block text-sm font-medium text-gray-700 mb-2">Mode</label>
+					<div class="space-y-2">
+						<label class="flex items-start gap-3 cursor-pointer">
+							<input
+								type="radio"
+								bind:group={applyMode}
+								value="replace"
+								class="mt-0.5"
+							/>
+							<div>
+								<span class="text-sm font-medium text-gray-900">Replace</span>
+								<p class="text-xs text-gray-500">Delete existing hours of the same type(s) first, then apply the template.</p>
+							</div>
+						</label>
+						<label class="flex items-start gap-3 cursor-pointer">
+							<input
+								type="radio"
+								bind:group={applyMode}
+								value="merge"
+								class="mt-0.5"
+							/>
+							<div>
+								<span class="text-sm font-medium text-gray-900">Merge</span>
+								<p class="text-xs text-gray-500">Add template entries on top of existing hours.</p>
+							</div>
+						</label>
+					</div>
+				</div>
+			</div>
+
+			<div class="flex gap-3 mt-6">
+				<button
+					onclick={applyTemplate}
+					disabled={applyingTemplate || !selectedTemplateId}
+					class="flex-1 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
+				>
+					{applyingTemplate ? 'Applying…' : 'Apply'}
+				</button>
+				<button
+					onclick={() => (showApplyModal = false)}
+					class="rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+				>
+					Cancel
 				</button>
 			</div>
 		</div>

@@ -9,7 +9,9 @@ import {
 	locationLabels,
 	locationLabelAssignments,
 	auditLogs,
-	users
+	users,
+	openingHours,
+	hourTemplates
 } from '$lib/server/db/schema/index.js';
 import { eq, and, desc, count, avg, asc } from 'drizzle-orm';
 import { error } from '@sveltejs/kit';
@@ -29,7 +31,7 @@ export const load = async (event: ServerLoadEvent) => {
 
 	if (!location) throw error(404, 'Location not found');
 
-	const [listings, recentJobs, reviewStats, recentReviews, mediaItems, healthReport, assignedLabelRows, allLabels, recentAuditLogs] = await Promise.all([
+	const [listings, recentJobs, reviewStats, recentReviews, mediaItems, healthReport, assignedLabelRows, allLabels, recentAuditLogs, locationHours, templates] = await Promise.all([
 		db.select().from(platformListings).where(eq(platformListings.locationId, id)),
 		db
 			.select()
@@ -85,7 +87,17 @@ export const load = async (event: ServerLoadEvent) => {
 				)
 			)
 			.orderBy(desc(auditLogs.createdAt))
-			.limit(20)
+			.limit(20),
+		db
+			.select()
+			.from(openingHours)
+			.where(eq(openingHours.locationId, id))
+			.orderBy(asc(openingHours.type), asc(openingHours.dayOfWeek)),
+		db
+			.select()
+			.from(hourTemplates)
+			.where(eq(hourTemplates.accountId, user.accountId))
+			.orderBy(asc(hourTemplates.name))
 	]);
 
 	// Attach presigned URLs to media items (1 hour TTL)
@@ -114,6 +126,8 @@ export const load = async (event: ServerLoadEvent) => {
 		health: healthReport,
 		assignedLabels: assignedLabelRows.map((r) => r.label),
 		allLabels,
-		recentAuditLogs
+		recentAuditLogs,
+		hours: locationHours,
+		hourTemplates: templates
 	};
 };

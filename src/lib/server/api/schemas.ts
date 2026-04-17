@@ -214,3 +214,96 @@ export const ListAuditLogsQuerySchema = z.object({
 });
 
 export type ListAuditLogsQuery = z.infer<typeof ListAuditLogsQuerySchema>;
+
+// ─── Hour Templates ───────────────────────────────────────────────────────────
+
+const TimeStringSchema = z
+	.string()
+	.regex(/^\d{2}:\d{2}$/, 'Time must be in HH:MM format')
+	.refine((t) => {
+		const [h, m] = t.split(':').map(Number);
+		return h >= 0 && h <= 23 && m >= 0 && m <= 59;
+	}, 'Invalid time value');
+
+const DateStringSchema = z
+	.string()
+	.regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be in YYYY-MM-DD format');
+
+export const CreateHourTemplateSchema = z.object({
+	name: z.string().min(1).max(255),
+	description: z.string().max(2000).optional()
+});
+
+export const UpdateHourTemplateSchema = CreateHourTemplateSchema.partial().refine(
+	(d) => Object.keys(d).length > 0,
+	{ message: 'At least one field must be provided' }
+);
+
+export const CreateTemplateHoursSchema = z
+	.object({
+		type: z.enum(['regular', 'special', 'holiday']).default('regular'),
+		dayOfWeek: z.number().int().min(0).max(6).optional(),
+		openTime: TimeStringSchema.optional(),
+		closeTime: TimeStringSchema.optional(),
+		isClosed: z.boolean().optional().default(false),
+		is24Hours: z.boolean().optional().default(false),
+		specialDate: DateStringSchema.optional(),
+		label: z.string().max(255).optional(),
+		sortOrder: z.number().int().min(0).optional().default(0)
+	})
+	.refine(
+		(d) => {
+			if (d.type === 'regular') return d.dayOfWeek !== undefined;
+			return true;
+		},
+		{ message: 'dayOfWeek is required for regular hours', path: ['dayOfWeek'] }
+	)
+	.refine(
+		(d) => {
+			if ((d.type === 'special' || d.type === 'holiday') && !d.isClosed && !d.is24Hours) {
+				return d.specialDate !== undefined;
+			}
+			return true;
+		},
+		{ message: 'specialDate is required for special/holiday hours', path: ['specialDate'] }
+	)
+	.refine(
+		(d) => {
+			if (!d.isClosed && !d.is24Hours) {
+				return d.openTime !== undefined && d.closeTime !== undefined;
+			}
+			return true;
+		},
+		{ message: 'openTime and closeTime are required when not closed or 24h', path: ['openTime'] }
+	);
+
+export const UpdateTemplateHoursSchema = z
+	.object({
+		type: z.enum(['regular', 'special', 'holiday']).optional(),
+		dayOfWeek: z.number().int().min(0).max(6).optional(),
+		openTime: TimeStringSchema.optional(),
+		closeTime: TimeStringSchema.optional(),
+		isClosed: z.boolean().optional(),
+		is24Hours: z.boolean().optional(),
+		specialDate: DateStringSchema.optional(),
+		label: z.string().max(255).optional(),
+		sortOrder: z.number().int().min(0).optional()
+	})
+	.refine((d) => Object.keys(d).length > 0, { message: 'At least one field must be provided' });
+
+export const ApplyTemplateSchema = z.object({
+	mode: z.enum(['replace', 'merge']).default('replace')
+});
+
+// ─── Location Hours ───────────────────────────────────────────────────────────
+
+export const CreateLocationHoursSchema = CreateTemplateHoursSchema;
+export const UpdateLocationHoursSchema = UpdateTemplateHoursSchema;
+
+export type CreateHourTemplateInput = z.infer<typeof CreateHourTemplateSchema>;
+export type UpdateHourTemplateInput = z.infer<typeof UpdateHourTemplateSchema>;
+export type CreateTemplateHoursInput = z.infer<typeof CreateTemplateHoursSchema>;
+export type UpdateTemplateHoursInput = z.infer<typeof UpdateTemplateHoursSchema>;
+export type ApplyTemplateInput = z.infer<typeof ApplyTemplateSchema>;
+export type CreateLocationHoursInput = z.infer<typeof CreateLocationHoursSchema>;
+export type UpdateLocationHoursInput = z.infer<typeof UpdateLocationHoursSchema>;

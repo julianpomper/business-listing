@@ -14,3 +14,4 @@ export * from './audit_logs.js';
 export * from './api_keys.js';
 export * from './import_jobs.js';
 export * from './location_labels.js';
+export * from './hour_templates.js';
