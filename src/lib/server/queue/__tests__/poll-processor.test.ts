@@ -1,11 +1,28 @@
 /**
  * Unit tests for the poll processor's diff logic.
  * No live DB or Valkey connections required — we test pure functions only.
+ * Integration tests for processPollJob are in poll-processor-integration.test.ts.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { diffSnapshots } from '../poll-processor.js';
 import type { AdapterLocation } from '../../adapters/types.js';
+
+// ─── Stub out all server-only and adapter imports ─────────────────────────────
+// poll-processor.ts statically imports the adapter registry (which loads all
+// platform adapters including google/index.ts). Mock these away so this unit
+// test file never triggers the real DB / BullMQ / adapter code paths.
+
+vi.mock('$lib/server/adapters/registry.js', () => ({ getAdapter: vi.fn() }));
+vi.mock('$lib/server/db.js', () => ({ db: {} }));
+vi.mock('$lib/server/crypto.js', () => ({ decryptToken: vi.fn() }));
+vi.mock('../queues.js', () => ({ enqueueSyncJob: vi.fn(), enqueuePollJob: vi.fn() }));
+vi.mock('$lib/server/db/schema/platform_listings.js', () => ({ platformListings: {} }));
+vi.mock('$lib/server/db/schema/platform_connections.js', () => ({ platformConnections: {} }));
+vi.mock('$lib/server/db/schema/locations.js', () => ({ locations: {} }));
+vi.mock('$lib/server/db/schema/listing_change_events.js', () => ({ listingChangeEvents: {} }));
+vi.mock('$lib/server/db/schema/sync_queue.js', () => ({ syncQueue: {} }));
+vi.mock('drizzle-orm', () => ({ eq: vi.fn(), and: vi.fn() }));
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
