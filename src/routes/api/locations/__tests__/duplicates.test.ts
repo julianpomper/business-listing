@@ -34,7 +34,17 @@ vi.mock('$lib/server/db/schema/index.js', () => ({
 		status: 'status',
 		updatedAt: 'updatedAt',
 		resolvedAt: 'resolvedAt'
-	}
+	},
+	auditLogs: {}
+}));
+
+vi.mock('$lib/server/audit.js', () => ({
+	writeAuditLog: vi.fn(),
+	requestContext: vi.fn().mockReturnValue({ ipAddress: null, userAgent: null })
+}));
+
+vi.mock('$lib/server/api/rateLimiter.js', () => ({
+	checkRateLimit: vi.fn().mockResolvedValue({ allowed: true, remaining: 9, resetInSecs: 3600 })
 }));
 
 vi.mock('drizzle-orm', () => ({

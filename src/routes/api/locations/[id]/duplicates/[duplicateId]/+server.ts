@@ -16,6 +16,7 @@ import { requireAuth } from '$lib/server/api/auth.js';
 import { notFound, internalError, badRequest, forbidden } from '$lib/server/api/errors.js';
 import { parseBody } from '$lib/server/api/validate.js';
 import { enqueueDuplicateSuppression } from '$lib/server/queue/queues.js';
+import { writeAuditLog, requestContext } from '$lib/server/audit.js';
 import { z } from 'zod';
 
 const UpdateDuplicateSchema = z.object({
@@ -71,6 +72,17 @@ export async function PATCH(event: RequestEvent) {
 				.where(eq(duplicateListings.id, duplicateId))
 				.limit(1);
 
+			writeAuditLog({
+				accountId: user.accountId,
+				userId: user.id,
+				action: 'update',
+				entityType: 'duplicate_listing',
+				entityId: duplicateId,
+				before: JSON.stringify(dup),
+				after: JSON.stringify({ ...updated, suppressionJobId: jobId }),
+				...requestContext(event.request)
+			});
+
 			return json({ data: updated, suppression: { jobId } });
 		}
 
@@ -90,6 +102,17 @@ export async function PATCH(event: RequestEvent) {
 			.from(duplicateListings)
 			.where(eq(duplicateListings.id, duplicateId))
 			.limit(1);
+
+		writeAuditLog({
+			accountId: user.accountId,
+			userId: user.id,
+			action: 'update',
+			entityType: 'duplicate_listing',
+			entityId: duplicateId,
+			before: JSON.stringify(dup),
+			after: JSON.stringify(updated),
+			...requestContext(event.request)
+		});
 
 		return json({ data: updated });
 	} catch (err) {

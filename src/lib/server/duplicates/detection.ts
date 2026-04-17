@@ -68,6 +68,23 @@ export function computeSimilarity(
 	return nameSim * 0.6 + addrSim * 0.4;
 }
 
+// ─── URL sanitization ─────────────────────────────────────────────────────────
+
+/**
+ * Sanitize a candidate listing URL to http/https only.
+ * Returns null for any other scheme (e.g. javascript:, data:) to prevent stored XSS.
+ */
+function sanitizeListingUrl(url: string | null | undefined): string | null {
+	if (!url) return null;
+	try {
+		const parsed = new URL(url);
+		if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return url;
+	} catch {
+		// Malformed URL — discard
+	}
+	return null;
+}
+
 // ─── Core detection logic ─────────────────────────────────────────────────────
 
 export const SIMILARITY_THRESHOLD = 0.65;
@@ -219,7 +236,7 @@ export async function detectDuplicates(
 					duplicateExternalId: candidate.externalId,
 					duplicateName: candidate.name ?? null,
 					duplicateAddress: candidate.address ?? null,
-					duplicateUrl: candidate.listingUrl ?? null,
+					duplicateUrl: sanitizeListingUrl(candidate.listingUrl),
 					similarityScore,
 					metadata: candidate.metadata ? JSON.stringify(candidate.metadata) : null,
 					status: 'detected'
