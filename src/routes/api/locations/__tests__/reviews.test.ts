@@ -291,8 +291,8 @@ describe('GET /api/locations/[id]/reviews', () => {
 		} catch (e) {
 			thrown = e;
 		}
-		// Zod parse error propagates as a non-Response throw or 500
-		expect(thrown).toBeDefined();
+		expect(thrown).toBeInstanceOf(Response);
+		expect((thrown as Response).status).toBe(400);
 	});
 });
 
