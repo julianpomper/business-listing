@@ -43,6 +43,13 @@
       "when": 1776361096000,
       "tag": "0005_audit_logs_restrict_fk",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1745539200000,
+      "tag": "0006_reviews_unique_constraint",
+      "breakpoints": true
     }
   ]
 }

@@ -193,35 +193,27 @@ export async function POST(event: RequestEvent) {
 				continue;
 			}
 
-			// Insert reviews that don't already exist (check by externalId)
+			// Insert new reviews, skipping duplicates via the unique constraint
 			for (const r of adapterReviews) {
-				const [existing] = await db
-					.select({ id: reviews.id })
-					.from(reviews)
-					.where(
-						and(
-							eq(reviews.locationId, id),
-							eq(reviews.platform, listing.platform),
-							eq(reviews.externalId, r.externalId)
-						)
-					)
-					.limit(1);
-				if (existing) continue;
-
-				await db.insert(reviews).values({
-					locationId: id,
-					platform: listing.platform,
-					externalId: r.externalId,
-					reviewerName: r.reviewerName,
-					reviewerPhotoUrl: r.reviewerPhotoUrl,
-					rating: r.rating,
-					body: r.body,
-					language: r.language ?? 'en',
-					isVerified: r.isVerified ?? false,
-					reviewedAt: r.reviewedAt,
-					status: 'new'
-				});
-				fetched++;
+				const result = await db
+					.insert(reviews)
+					.values({
+						locationId: id,
+						platform: listing.platform,
+						externalId: r.externalId,
+						reviewerName: r.reviewerName,
+						reviewerPhotoUrl: r.reviewerPhotoUrl,
+						rating: r.rating,
+						body: r.body,
+						language: r.language ?? 'en',
+						isVerified: r.isVerified ?? false,
+						reviewedAt: r.reviewedAt,
+						status: 'new'
+					})
+					.onConflictDoNothing({
+						target: [reviews.locationId, reviews.platform, reviews.externalId]
+					});
+				if (result.rowCount && result.rowCount > 0) fetched++;
 			}
 		}
 
