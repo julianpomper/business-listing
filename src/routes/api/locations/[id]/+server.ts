@@ -12,6 +12,7 @@ import { requireAuth, requireApiKeyScope } from '$lib/server/api/auth.js';
 import { parseBody } from '$lib/server/api/validate.js';
 import { notFound, internalError, forbidden } from '$lib/server/api/errors.js';
 import { UpdateLocationSchema } from '$lib/server/api/schemas.js';
+import { writeAuditLog, requestContext } from '$lib/server/audit.js';
 
 async function getOwnedLocation(accountId: string, id: string) {
 	const [location] = await db
@@ -63,6 +64,17 @@ export async function PATCH(event: RequestEvent) {
 			.where(and(eq(locations.id, id), eq(locations.accountId, user.accountId)))
 			.returning();
 
+		writeAuditLog({
+			accountId: user.accountId,
+			userId: user.id,
+			action: 'update',
+			entityType: 'location',
+			entityId: id,
+			before: JSON.stringify(existing),
+			after: JSON.stringify(updated),
+			...requestContext(event.request)
+		});
+
 		return json({ data: updated });
 	} catch (err) {
 		if (err instanceof Response) throw err;
@@ -87,6 +99,16 @@ export async function DELETE(event: RequestEvent) {
 			.update(locations)
 			.set({ status: 'closed', updatedAt: new Date() })
 			.where(and(eq(locations.id, id), eq(locations.accountId, user.accountId)));
+
+		writeAuditLog({
+			accountId: user.accountId,
+			userId: user.id,
+			action: 'delete',
+			entityType: 'location',
+			entityId: id,
+			before: JSON.stringify(existing),
+			...requestContext(event.request)
+		});
 
 		return new Response(null, { status: 204 });
 	} catch (err) {

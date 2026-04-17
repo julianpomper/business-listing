@@ -7,7 +7,7 @@
 	import MediaGallery from '$lib/components/MediaGallery.svelte';
 
 	let { data } = $props();
-	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems, health, assignedLabels, allLabels } = $derived(data);
+	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems, health, assignedLabels, allLabels, recentAuditLogs } = $derived(data);
 
 	// ── Labels ────────────────────────────────────────────────────────────────────
 	let showLabelPicker = $state(false);
@@ -58,6 +58,52 @@
 		} finally {
 			isSavingLabels = false;
 		}
+	}
+
+	// ── Audit log ─────────────────────────────────────────────────────────────────
+	const auditActionLabel: Record<string, string> = {
+		create: 'Created',
+		update: 'Updated',
+		delete: 'Deleted',
+		sync_started: 'Sync started',
+		sync_completed: 'Sync completed',
+		sync_failed: 'Sync failed',
+		login: 'Login',
+		logout: 'Logout',
+		token_refresh: 'Token refreshed',
+		platform_connected: 'Platform connected',
+		platform_disconnected: 'Platform disconnected'
+	};
+
+	const auditActionColor: Record<string, string> = {
+		create: 'bg-green-100 text-green-700',
+		update: 'bg-blue-100 text-blue-700',
+		delete: 'bg-red-100 text-red-700',
+		sync_started: 'bg-purple-100 text-purple-700',
+		sync_completed: 'bg-green-100 text-green-700',
+		sync_failed: 'bg-red-100 text-red-700',
+		platform_connected: 'bg-indigo-100 text-indigo-700',
+		platform_disconnected: 'bg-gray-100 text-gray-600'
+	};
+
+	function formatAuditDiff(entry: { action: string; before: string | null; after: string | null; metadata: string | null }): string | null {
+		if (entry.action === 'update' && entry.before && entry.after) {
+			try {
+				const before = JSON.parse(entry.before);
+				const after = JSON.parse(entry.after);
+				const changed = Object.keys(after).filter(
+					(k) => !['updatedAt', 'createdAt', 'id', 'accountId'].includes(k) && JSON.stringify(before[k]) !== JSON.stringify(after[k])
+				);
+				if (changed.length > 0) return changed.join(', ') + ' changed';
+			} catch { /* ignore */ }
+		}
+		if (entry.action === 'sync_started' && entry.metadata) {
+			try {
+				const m = JSON.parse(entry.metadata);
+				if (m.platforms) return m.platforms.join(', ');
+			} catch { /* ignore */ }
+		}
+		return null;
 	}
 
 	const gradeConfig = {
@@ -591,6 +637,46 @@
 					</div>
 				</div>
 			{/if}
+
+			<!-- Change history / audit log -->
+			<div class="bg-white border border-gray-200 rounded-xl p-6">
+				<div class="flex items-center justify-between mb-4">
+					<h2 class="text-base font-semibold text-gray-900">Change history</h2>
+					<a
+						href="/api/locations/{location.id}/audit"
+						target="_blank"
+						class="text-xs text-blue-600 hover:text-blue-700 hover:underline"
+					>
+						Full log
+					</a>
+				</div>
+				{#if recentAuditLogs.length === 0}
+					<p class="text-xs text-gray-400 text-center py-4">No activity recorded yet.</p>
+				{:else}
+					<ol class="relative border-l border-gray-200 space-y-4 ml-2">
+						{#each recentAuditLogs as entry}
+							{@const diff = formatAuditDiff(entry)}
+							{@const colorClass = auditActionColor[entry.action] ?? 'bg-gray-100 text-gray-600'}
+							<li class="ml-4">
+								<div class="absolute -left-1.5 mt-1 w-3 h-3 rounded-full border border-white bg-gray-300"></div>
+								<div class="flex flex-wrap items-center gap-1.5 text-xs">
+									<span class="px-1.5 py-0.5 rounded font-medium {colorClass}">
+										{auditActionLabel[entry.action] ?? entry.action}
+									</span>
+									{#if diff}
+										<span class="text-gray-500">{diff}</span>
+									{/if}
+								</div>
+								<div class="mt-0.5 text-xs text-gray-400">
+									{entry.actorName ?? entry.actorEmail ?? 'System'}
+									·
+									{new Date(entry.createdAt).toLocaleString()}
+								</div>
+							</li>
+						{/each}
+					</ol>
+				{/if}
+			</div>
 		</div>
 	</div>
 </div>

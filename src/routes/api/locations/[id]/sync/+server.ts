@@ -12,6 +12,7 @@ import { eq, and } from 'drizzle-orm';
 import { requireAuth } from '$lib/server/api/auth.js';
 import { notFound, internalError, forbidden } from '$lib/server/api/errors.js';
 import { checkRateLimit } from '$lib/server/api/rateLimiter.js';
+import { writeAuditLog, requestContext } from '$lib/server/audit.js';
 
 export async function POST(event: RequestEvent) {
 	const user = requireAuth(event);
@@ -78,6 +79,19 @@ export async function POST(event: RequestEvent) {
 				}))
 			)
 			.returning({ id: syncQueue.id, platform: syncQueue.platform });
+
+		writeAuditLog({
+			accountId: user.accountId,
+			userId: user.id,
+			action: 'sync_started',
+			entityType: 'location',
+			entityId: id,
+			metadata: JSON.stringify({
+				platforms: jobs.map((j) => j.platform),
+				jobCount: jobs.length
+			}),
+			...requestContext(event.request)
+		});
 
 		return json(
 			{

@@ -186,3 +186,31 @@ export const CreateApiKeySchema = z.object({
 });
 
 export type CreateApiKeyInput = z.infer<typeof CreateApiKeySchema>;
+
+// ─── Audit Logs ───────────────────────────────────────────────────────────────
+
+const auditActionValues = [
+	'create',
+	'update',
+	'delete',
+	'sync_started',
+	'sync_completed',
+	'sync_failed',
+	'login',
+	'logout',
+	'token_refresh',
+	'platform_connected',
+	'platform_disconnected'
+] as const;
+
+export const ListAuditLogsQuerySchema = z.object({
+	page: z.coerce.number().int().min(1).optional().default(1),
+	pageSize: z.coerce.number().int().min(1).max(100).optional().default(20),
+	action: z.enum(auditActionValues).optional(),
+	entityType: z.string().max(100).optional(),
+	actorId: z.string().uuid().optional(),
+	dateFrom: z.string().datetime({ offset: true }).optional(),
+	dateTo: z.string().datetime({ offset: true }).optional()
+});
+
+export type ListAuditLogsQuery = z.infer<typeof ListAuditLogsQuerySchema>;

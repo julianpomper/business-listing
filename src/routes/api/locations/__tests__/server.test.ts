@@ -25,7 +25,8 @@ vi.mock('$lib/server/db.js', () => ({
 vi.mock('$lib/server/db/schema/index.js', () => ({
 	locations: { id: 'id', accountId: 'accountId', name: 'name', status: 'status' },
 	platformListings: { locationId: 'locationId' },
-	syncQueue: {}
+	syncQueue: {},
+	auditLogs: {}
 }));
 
 vi.mock('drizzle-orm', () => ({
@@ -278,7 +279,9 @@ describe('POST /api/locations — happy path', () => {
 
 		const insertChain = {
 			values: () => ({
-				returning: async () => [newLocation]
+				returning: async () => [newLocation],
+				// fire-and-forget path used by writeAuditLog
+				catch: () => Promise.resolve()
 			})
 		};
 		mockInsert.mockReturnValue(insertChain);
@@ -358,6 +361,10 @@ describe('PATCH /api/locations/[id] — happy path', () => {
 			})
 		});
 
+		// Audit log insert — fire-and-forget
+		const auditChain = { values: () => ({ catch: () => {} }) };
+		mockInsert.mockReturnValue(auditChain);
+
 		const { PATCH } = await import('../[id]/+server.js');
 		const event = makeEvent({
 			user: editorUser,
@@ -393,6 +400,10 @@ describe('DELETE /api/locations/[id] — happy path', () => {
 				where: async () => undefined
 			})
 		});
+
+		// Audit log insert — fire-and-forget
+		const auditChain = { values: () => ({ catch: () => {} }) };
+		mockInsert.mockReturnValue(auditChain);
 
 		const ownerUser: AuthUser = { ...editorUser, role: 'owner' };
 		const { DELETE } = await import('../[id]/+server.js');

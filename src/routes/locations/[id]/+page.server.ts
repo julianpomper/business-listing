@@ -7,7 +7,9 @@ import {
 	reviews,
 	media,
 	locationLabels,
-	locationLabelAssignments
+	locationLabelAssignments,
+	auditLogs,
+	users
 } from '$lib/server/db/schema/index.js';
 import { eq, and, desc, count, avg, asc } from 'drizzle-orm';
 import { error } from '@sveltejs/kit';
@@ -27,7 +29,7 @@ export const load = async (event: ServerLoadEvent) => {
 
 	if (!location) throw error(404, 'Location not found');
 
-	const [listings, recentJobs, reviewStats, recentReviews, mediaItems, healthReport, assignedLabelRows, allLabels] = await Promise.all([
+	const [listings, recentJobs, reviewStats, recentReviews, mediaItems, healthReport, assignedLabelRows, allLabels, recentAuditLogs] = await Promise.all([
 		db.select().from(platformListings).where(eq(platformListings.locationId, id)),
 		db
 			.select()
@@ -60,7 +62,30 @@ export const load = async (event: ServerLoadEvent) => {
 			.select()
 			.from(locationLabels)
 			.where(eq(locationLabels.accountId, user.accountId))
-			.orderBy(asc(locationLabels.name))
+			.orderBy(asc(locationLabels.name)),
+		db
+			.select({
+				id: auditLogs.id,
+				action: auditLogs.action,
+				entityType: auditLogs.entityType,
+				before: auditLogs.before,
+				after: auditLogs.after,
+				metadata: auditLogs.metadata,
+				createdAt: auditLogs.createdAt,
+				actorName: users.name,
+				actorEmail: users.email
+			})
+			.from(auditLogs)
+			.leftJoin(users, eq(auditLogs.userId, users.id))
+			.where(
+				and(
+					eq(auditLogs.accountId, user.accountId),
+					eq(auditLogs.entityType, 'location'),
+					eq(auditLogs.entityId, id)
+				)
+			)
+			.orderBy(desc(auditLogs.createdAt))
+			.limit(20)
 	]);
 
 	// Attach presigned URLs to media items (1 hour TTL)
@@ -88,6 +113,7 @@ export const load = async (event: ServerLoadEvent) => {
 		mediaItems: mediaWithUrls,
 		health: healthReport,
 		assignedLabels: assignedLabelRows.map((r) => r.label),
-		allLabels
+		allLabels,
+		recentAuditLogs
 	};
 };

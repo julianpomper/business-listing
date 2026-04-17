@@ -11,6 +11,7 @@ import { requireAuth, requireApiKeyScope } from '$lib/server/api/auth.js';
 import { parseBody, parseQuery } from '$lib/server/api/validate.js';
 import { internalError } from '$lib/server/api/errors.js';
 import { CreateLocationSchema, ListLocationsQuerySchema } from '$lib/server/api/schemas.js';
+import { writeAuditLog, requestContext } from '$lib/server/audit.js';
 
 export async function GET(event: RequestEvent) {
 	const user = requireAuth(event);
@@ -65,6 +66,16 @@ export async function POST(event: RequestEvent) {
 				accountId: user.accountId
 			})
 			.returning();
+
+		writeAuditLog({
+			accountId: user.accountId,
+			userId: user.id,
+			action: 'create',
+			entityType: 'location',
+			entityId: location.id,
+			after: JSON.stringify(location),
+			...requestContext(event.request)
+		});
 
 		return json({ data: location }, { status: 201 });
 	} catch (err) {
