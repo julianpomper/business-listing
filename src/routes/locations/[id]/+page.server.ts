@@ -18,6 +18,7 @@ import { error } from '@sveltejs/kit';
 import type { ServerLoadEvent } from '@sveltejs/kit';
 import { getPresignedUrl } from '$lib/server/minio.js';
 import { getLocationHealth } from '$lib/server/health/index.js';
+import { validateAllPlatforms, type ValidatableLocation } from '$lib/server/adapters/validation.js';
 
 export const load = async (event: ServerLoadEvent) => {
 	const user = requireAuth(event);
@@ -113,6 +114,28 @@ export const load = async (event: ServerLoadEvent) => {
 		})
 	);
 
+	// Run per-platform validation server-side so the UI can show inline warnings
+	const validatable: ValidatableLocation = {
+		name: location.name,
+		description: location.description,
+		streetAddress: location.streetAddress,
+		addressLine2: location.addressLine2,
+		city: location.city,
+		state: location.state,
+		postalCode: location.postalCode,
+		countryCode: location.countryCode,
+		phone: location.phone,
+		website: location.website,
+		email: location.email,
+		timezone: location.timezone,
+		isServiceAreaBusiness: location.isServiceAreaBusiness,
+		categoryGoogleId: location.googlePlaceId ?? null,
+		latitude: location.latitude,
+		longitude: location.longitude
+	};
+
+	const validationReport = validateAllPlatforms(validatable);
+
 	return {
 		location,
 		listings,
@@ -124,6 +147,8 @@ export const load = async (event: ServerLoadEvent) => {
 		recentReviews,
 		mediaItems: mediaWithUrls,
 		health: healthReport,
+		validationReport,
+		openingHoursCount: locationHours.length,
 		assignedLabels: assignedLabelRows.map((r) => r.label),
 		allLabels,
 		recentAuditLogs,

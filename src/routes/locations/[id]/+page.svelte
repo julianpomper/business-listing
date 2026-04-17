@@ -5,9 +5,10 @@
 	import StarRating from '$lib/components/StarRating.svelte';
 	import Toast from '$lib/components/Toast.svelte';
 	import MediaGallery from '$lib/components/MediaGallery.svelte';
+	import ValidationWarnings from '$lib/components/ValidationWarnings.svelte';
 
 	let { data } = $props();
-	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems, health, assignedLabels, allLabels, recentAuditLogs, hours, hourTemplates } = $derived(data);
+	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems, health, assignedLabels, allLabels, recentAuditLogs, hours, hourTemplates, validationReport } = $derived(data);
 
 	// ── Labels ────────────────────────────────────────────────────────────────────
 	let showLabelPicker = $state(false);
@@ -316,6 +317,14 @@
 			</a>
 		</div>
 	</div>
+
+	<!-- Platform readiness / validation warnings -->
+	{#if validationReport}
+		<div class="mb-6">
+			<h2 class="text-sm font-medium text-gray-700 mb-2">Platform readiness</h2>
+			<ValidationWarnings platforms={validationReport.platforms} compact={true} />
+		</div>
+	{/if}
 
 	<div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
 		<!-- Left column: details + platform listings -->
