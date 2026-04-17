@@ -35,6 +35,14 @@ export async function writeAuditLogAsync(params: AuditParams): Promise<void> {
 
 /**
  * Extract request context (IP + user-agent) from a fetch Request object.
+ *
+ * TRUSTED-PROXY REQUIREMENT: `x-forwarded-for` and `x-real-ip` are read
+ * verbatim. In production these headers must only be set by a trusted reverse
+ * proxy (e.g. nginx, Caddy, or a cloud load balancer). If the application is
+ * directly internet-facing without a proxy, clients can spoof these headers
+ * and inject arbitrary IP values into the audit log. Configure your proxy to
+ * overwrite (not append) these headers before forwarding requests to this
+ * service.
  */
 export function requestContext(request: Request) {
 	return {

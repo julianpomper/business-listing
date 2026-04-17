@@ -21,6 +21,7 @@ import { requireAuth, requireApiKeyScope } from '$lib/server/api/auth.js';
 import { parseBody } from '$lib/server/api/validate.js';
 import { forbidden, internalError, notFound } from '$lib/server/api/errors.js';
 import { BulkAssignLabelsSchema, BulkRemoveLabelsSchema } from '$lib/server/api/schemas.js';
+import { writeAuditLog, requestContext } from '$lib/server/audit.js';
 
 async function getOwnedLocationIds(
 	requestedIds: string[],
@@ -67,6 +68,18 @@ export async function POST(event: RequestEvent) {
 			.values(assignments)
 			.onConflictDoNothing();
 
+		for (const locationId of ownedLocationIds) {
+			writeAuditLog({
+				accountId: user.accountId,
+				userId: user.id,
+				action: 'update',
+				entityType: 'location',
+				entityId: locationId,
+				metadata: JSON.stringify({ op: 'bulk_labels_assigned', labelIds: validLabelIds }),
+				...requestContext(event.request)
+			});
+		}
+
 		return json({
 			data: { assignedCount: ownedLocationIds.length * validLabelIds.length }
 		});
@@ -96,6 +109,18 @@ export async function DELETE(event: RequestEvent) {
 					inArray(locationLabelAssignments.labelId, body.labelIds)
 				)
 			);
+
+		for (const locationId of ownedLocationIds) {
+			writeAuditLog({
+				accountId: user.accountId,
+				userId: user.id,
+				action: 'update',
+				entityType: 'location',
+				entityId: locationId,
+				metadata: JSON.stringify({ op: 'bulk_labels_removed', labelIds: body.labelIds }),
+				...requestContext(event.request)
+			});
+		}
 
 		return json({ data: { removed: true } });
 	} catch (err) {

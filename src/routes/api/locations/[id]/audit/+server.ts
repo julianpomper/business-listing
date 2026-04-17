@@ -49,6 +49,8 @@ export async function GET(event: RequestEvent) {
 
 		const where = and(...conditions);
 
+		const isViewer = user.role === 'viewer';
+
 		const [entries, [{ total }]] = await Promise.all([
 			db
 				.select({
@@ -74,8 +76,14 @@ export async function GET(event: RequestEvent) {
 			db.select({ total: count() }).from(auditLogs).where(where)
 		]);
 
+		// Strip IP addresses for viewer-role users — they should not see internal
+		// network details that could be used for attribution or fingerprinting.
+		const safeEntries = isViewer
+			? entries.map(({ ipAddress: _ip, ...rest }) => rest)
+			: entries;
+
 		return json({
-			data: entries,
+			data: safeEntries,
 			meta: {
 				page,
 				pageSize,

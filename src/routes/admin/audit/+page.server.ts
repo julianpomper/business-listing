@@ -5,10 +5,12 @@
  */
 import { requireAuth } from '$lib/server/auth/guards.js';
 import { db } from '$lib/server/db.js';
-import { auditLogs, users, locations } from '$lib/server/db/schema/index.js';
+import { auditLogs, users } from '$lib/server/db/schema/index.js';
 import { eq, and, desc, gte, lte, count } from 'drizzle-orm';
-import { error, redirect } from '@sveltejs/kit';
+import { error } from '@sveltejs/kit';
 import type { ServerLoadEvent } from '@sveltejs/kit';
+import { parseQuery } from '$lib/server/api/validate.js';
+import { ListAuditLogsQuerySchema } from '$lib/server/api/schemas.js';
 
 const PAGE_SIZE = 25;
 
@@ -19,18 +21,13 @@ export const load = async (event: ServerLoadEvent) => {
 		throw error(403, 'Forbidden');
 	}
 
-	const url = event.url;
-	const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'));
-	const action = url.searchParams.get('action') ?? undefined;
-	const entityType = url.searchParams.get('entityType') ?? undefined;
-	const actorId = url.searchParams.get('actorId') ?? undefined;
-	const dateFrom = url.searchParams.get('dateFrom') ?? undefined;
-	const dateTo = url.searchParams.get('dateTo') ?? undefined;
+	const query = parseQuery(event.url, ListAuditLogsQuerySchema);
+	const { page, action, entityType, actorId, dateFrom, dateTo } = query;
 
 	const offset = (page - 1) * PAGE_SIZE;
 
-	const conditions: ReturnType<typeof eq>[] = [eq(auditLogs.accountId, user.accountId)];
-	if (action) conditions.push(eq(auditLogs.action, action as Parameters<typeof eq>[1]));
+	const conditions = [eq(auditLogs.accountId, user.accountId)] as ReturnType<typeof and>[];
+	if (action) conditions.push(eq(auditLogs.action, action));
 	if (entityType) conditions.push(eq(auditLogs.entityType, entityType));
 	if (actorId) conditions.push(eq(auditLogs.userId, actorId));
 	if (dateFrom) conditions.push(gte(auditLogs.createdAt, new Date(dateFrom)));

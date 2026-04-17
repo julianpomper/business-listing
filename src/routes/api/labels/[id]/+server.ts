@@ -11,6 +11,7 @@ import { requireAuth, requireApiKeyScope } from '$lib/server/api/auth.js';
 import { parseBody } from '$lib/server/api/validate.js';
 import { notFound, conflict, forbidden, internalError } from '$lib/server/api/errors.js';
 import { UpdateLabelSchema } from '$lib/server/api/schemas.js';
+import { writeAuditLog, requestContext } from '$lib/server/audit.js';
 
 export async function PATCH(event: RequestEvent) {
 	const user = requireAuth(event);
@@ -29,6 +30,16 @@ export async function PATCH(event: RequestEvent) {
 			.returning();
 
 		if (!updated) throw notFound('Label');
+
+		writeAuditLog({
+			accountId: user.accountId,
+			userId: user.id,
+			action: 'update',
+			entityType: 'label',
+			entityId: updated.id,
+			after: JSON.stringify(updated),
+			...requestContext(event.request)
+		});
 
 		return json({ data: updated });
 	} catch (err: unknown) {
@@ -57,6 +68,15 @@ export async function DELETE(event: RequestEvent) {
 			.returning({ id: locationLabels.id });
 
 		if (!deleted) throw notFound('Label');
+
+		writeAuditLog({
+			accountId: user.accountId,
+			userId: user.id,
+			action: 'delete',
+			entityType: 'label',
+			entityId: deleted.id,
+			...requestContext(event.request)
+		});
 
 		return json({ data: { id: deleted.id } });
 	} catch (err: unknown) {

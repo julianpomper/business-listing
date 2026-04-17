@@ -16,6 +16,7 @@ import { requireAuth, requireApiKeyScope } from '$lib/server/api/auth.js';
 import { parseBody } from '$lib/server/api/validate.js';
 import { notFound, forbidden, internalError } from '$lib/server/api/errors.js';
 import { AssignLabelsSchema } from '$lib/server/api/schemas.js';
+import { writeAuditLog, requestContext } from '$lib/server/audit.js';
 
 /** Ensure the location belongs to the authenticated account */
 async function getOwnedLocation(locationId: string, accountId: string) {
@@ -87,6 +88,16 @@ export async function POST(event: RequestEvent) {
 			.innerJoin(locationLabels, eq(locationLabels.id, locationLabelAssignments.labelId))
 			.where(eq(locationLabelAssignments.locationId, locationId));
 
+		writeAuditLog({
+			accountId: user.accountId,
+			userId: user.id,
+			action: 'update',
+			entityType: 'location',
+			entityId: locationId,
+			metadata: JSON.stringify({ op: 'labels_assigned', labelIds: validLabels.map((l) => l.id) }),
+			...requestContext(event.request)
+		});
+
 		return json({ data: rows.map((r) => r.label) }, { status: 200 });
 	} catch (err) {
 		console.error('[POST /api/locations/:id/labels]', err);
@@ -115,6 +126,16 @@ export async function DELETE(event: RequestEvent) {
 					inArray(locationLabelAssignments.labelId, body.labelIds)
 				)
 			);
+
+		writeAuditLog({
+			accountId: user.accountId,
+			userId: user.id,
+			action: 'update',
+			entityType: 'location',
+			entityId: locationId,
+			metadata: JSON.stringify({ op: 'labels_removed', labelIds: body.labelIds }),
+			...requestContext(event.request)
+		});
 
 		return json({ data: { removed: true } });
 	} catch (err) {
