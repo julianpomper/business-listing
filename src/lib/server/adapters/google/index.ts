@@ -387,8 +387,8 @@ export class GoogleAdapter implements PlatformAdapter {
 			if (!resp.ok) return [];
 
 			const data = await resp.json();
-			const starMap: Record<string, number> = {
-				STAR_RATING_UNSPECIFIED: 0,
+			const starMap: Record<string, number | null> = {
+				STAR_RATING_UNSPECIFIED: null,
 				ONE: 1,
 				TWO: 2,
 				THREE: 3,
@@ -397,11 +397,12 @@ export class GoogleAdapter implements PlatformAdapter {
 			};
 			return (data.reviews ?? []).map((r: Record<string, unknown>) => {
 				const reviewer = r.reviewer as Record<string, string> | undefined;
+				const rawRating = r.starRating as string | undefined;
 				return {
 					externalId: r.reviewId as string,
 					reviewerName: reviewer?.displayName,
 					reviewerPhotoUrl: reviewer?.profilePhotoUrl,
-					rating: starMap[r.starRating as string],
+					rating: rawRating != null && rawRating in starMap ? starMap[rawRating] : null,
 					body: r.comment as string | undefined,
 					isVerified: false,
 					reviewedAt: r.createTime ? new Date(r.createTime as string) : undefined

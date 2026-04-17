@@ -3,16 +3,16 @@ import type { AdapterReview } from '../types.js';
 
 // Test the review data mapping logic (pure functions)
 
-function mapGbpStarRating(starRating: string): number | undefined {
-	const starMap: Record<string, number> = {
-		STAR_RATING_UNSPECIFIED: 0,
+function mapGbpStarRating(starRating: string | undefined): number | null {
+	const starMap: Record<string, number | null> = {
+		STAR_RATING_UNSPECIFIED: null,
 		ONE: 1,
 		TWO: 2,
 		THREE: 3,
 		FOUR: 4,
 		FIVE: 5
 	};
-	return starMap[starRating];
+	return starRating != null && starRating in starMap ? starMap[starRating] : null;
 }
 
 function mapGbpReview(r: Record<string, unknown>): AdapterReview {
@@ -21,7 +21,7 @@ function mapGbpReview(r: Record<string, unknown>): AdapterReview {
 		externalId: r.reviewId as string,
 		reviewerName: reviewer?.displayName,
 		reviewerPhotoUrl: reviewer?.profilePhotoUrl,
-		rating: mapGbpStarRating(r.starRating as string),
+		rating: mapGbpStarRating(r.starRating as string | undefined),
 		body: r.comment as string | undefined,
 		isVerified: false,
 		reviewedAt: r.createTime ? new Date(r.createTime as string) : undefined
@@ -33,7 +33,9 @@ describe('Google review mapping', () => {
 		expect(mapGbpStarRating('FIVE')).toBe(5);
 		expect(mapGbpStarRating('ONE')).toBe(1);
 		expect(mapGbpStarRating('THREE')).toBe(3);
-		expect(mapGbpStarRating('STAR_RATING_UNSPECIFIED')).toBe(0);
+		expect(mapGbpStarRating('STAR_RATING_UNSPECIFIED')).toBeNull();
+		expect(mapGbpStarRating(undefined)).toBeNull();
+		expect(mapGbpStarRating('UNKNOWN_VALUE')).toBeNull();
 	});
 
 	it('maps a full GBP review to AdapterReview', () => {
