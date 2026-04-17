@@ -53,6 +53,35 @@ export const ListLocationsQuerySchema = z.object({
 	status: z.enum(['draft', 'active', 'suspended', 'closed']).optional()
 });
 
+// Fields that can be bulk-updated (excludes name, coordinates, store codes, google IDs)
+export const BulkUpdateFieldsSchema = z.object({
+	description: z.string().max(5000).optional(),
+	status: z.enum(['draft', 'active', 'suspended', 'closed']).optional(),
+	phone: z.string().max(30).optional(),
+	website: z
+		.string()
+		.url()
+		.refine((u) => /^https?:\/\//i.test(u), { message: 'URL must use http or https protocol' })
+		.optional(),
+	email: z.string().email().optional(),
+	timezone: z.string().max(100).optional(),
+	isServiceAreaBusiness: z.boolean().optional()
+});
+
+export const BulkUpdateLocationsSchema = z.object({
+	ids: z.array(z.string().uuid()).min(1).max(100),
+	updates: BulkUpdateFieldsSchema
+}).refine(
+	(data) => Object.keys(data.updates).length > 0,
+	{ message: 'At least one field must be provided in updates', path: ['updates'] }
+);
+
+export const ExportLocationsQuerySchema = z.object({
+	ids: z.string().optional(), // comma-separated UUIDs for selected export
+	q: z.string().max(255).optional(),
+	status: z.enum(['draft', 'active', 'suspended', 'closed']).optional()
+});
+
 // ─── Platform Connections ─────────────────────────────────────────────────────
 
 export const CreateConnectionSchema = z.object({
@@ -69,6 +98,8 @@ export const CreateConnectionSchema = z.object({
 export type CreateLocationInput = z.infer<typeof CreateLocationSchema>;
 export type UpdateLocationInput = z.infer<typeof UpdateLocationSchema>;
 export type ListLocationsQuery = z.infer<typeof ListLocationsQuerySchema>;
+export type BulkUpdateLocationsInput = z.infer<typeof BulkUpdateLocationsSchema>;
+export type ExportLocationsQuery = z.infer<typeof ExportLocationsQuerySchema>;
 export type CreateConnectionInput = z.infer<typeof CreateConnectionSchema>;
 
 // ─── Users ────────────────────────────────────────────────────────────────────

@@ -3,9 +3,12 @@
 
 	interface Props {
 		location: Location & { healthScore?: number; healthGrade?: 'excellent' | 'good' | 'fair' | 'poor' };
+		selectable?: boolean;
+		selected?: boolean;
+		onToggleSelect?: (id: string) => void;
 	}
 
-	let { location }: Props = $props();
+	let { location, selectable = false, selected = false, onToggleSelect }: Props = $props();
 
 	const healthGradeConfig = {
 		excellent: { ring: 'stroke-green-500', text: 'text-green-700' },
@@ -33,71 +36,112 @@
 			.filter(Boolean)
 			.join(', ')
 	);
+
+	function handleCheckboxClick(e: MouseEvent) {
+		e.preventDefault();
+		e.stopPropagation();
+		onToggleSelect?.(location.id);
+	}
+
+	function handleKeydown(e: KeyboardEvent) {
+		if (e.key === ' ' || e.key === 'Enter') {
+			e.preventDefault();
+			onToggleSelect?.(location.id);
+		}
+	}
 </script>
 
-<a
-	href="/locations/{location.id}"
-	class="block bg-white border border-gray-200 rounded-xl p-5 hover:border-blue-300 hover:shadow-sm transition-all group"
->
-	<div class="flex items-start justify-between gap-4">
-		<div class="flex-1 min-w-0">
-			<div class="flex items-center gap-2 mb-1">
-				<h3 class="font-semibold text-gray-900 group-hover:text-blue-700 transition-colors truncate">
-					{location.name}
-				</h3>
-				<span class="shrink-0 text-xs px-2 py-0.5 rounded-full font-medium {statusConfig[location.status]}">
-					{statusLabel[location.status]}
-				</span>
+<div class="relative group/card">
+	{#if selectable}
+		<!-- Checkbox overlay — click intercepted before link navigation -->
+		<button
+			type="button"
+			onclick={handleCheckboxClick}
+			onkeydown={handleKeydown}
+			aria-label="{selected ? 'Deselect' : 'Select'} {location.name}"
+			class="absolute left-3 top-1/2 -translate-y-1/2 z-10 p-1 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+		>
+			<div
+				class="w-4 h-4 rounded border-2 flex items-center justify-center transition-colors
+					{selected
+						? 'bg-blue-600 border-blue-600'
+						: 'bg-white border-gray-300 group-hover/card:border-blue-400'}"
+			>
+				{#if selected}
+					<svg class="w-2.5 h-2.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7" />
+					</svg>
+				{/if}
 			</div>
+		</button>
+	{/if}
 
-			{#if addressParts}
-				<div class="flex items-center gap-1 text-sm text-gray-500">
-					<svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
-					</svg>
-					<span class="truncate">{addressParts}</span>
-				</div>
-			{/if}
-
-			{#if location.phone}
-				<div class="flex items-center gap-1 text-sm text-gray-500 mt-0.5">
-					<svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
-					</svg>
-					{location.phoneFormatted ?? location.phone}
-				</div>
-			{/if}
-		</div>
-
-		<div class="flex items-center gap-2 shrink-0">
-			{#if location.healthScore !== undefined && location.healthGrade}
-				{@const hc = healthGradeConfig[location.healthGrade]}
-				<div class="relative w-9 h-9" title="Listing health: {location.healthScore}/100">
-					<svg class="w-9 h-9 -rotate-90" viewBox="0 0 36 36">
-						<circle cx="18" cy="18" r="15.9155" fill="none" stroke="#e5e7eb" stroke-width="3.5" />
-						<circle
-							cx="18" cy="18" r="15.9155" fill="none"
-							stroke-width="3.5"
-							stroke-linecap="round"
-							stroke-dasharray="{location.healthScore} {100 - location.healthScore}"
-							class={hc.ring}
-						/>
-					</svg>
-					<span class="absolute inset-0 flex items-center justify-center text-xs font-bold {hc.text}">
-						{location.healthScore}
+	<a
+		href="/locations/{location.id}"
+		class="block bg-white border border-gray-200 rounded-xl p-5 hover:border-blue-300 hover:shadow-sm transition-all group
+			{selectable ? 'pl-11' : ''}
+			{selected ? 'ring-2 ring-blue-500 border-blue-300' : ''}"
+	>
+		<div class="flex items-start justify-between gap-4">
+			<div class="flex-1 min-w-0">
+				<div class="flex items-center gap-2 mb-1">
+					<h3 class="font-semibold text-gray-900 group-hover:text-blue-700 transition-colors truncate">
+						{location.name}
+					</h3>
+					<span class="shrink-0 text-xs px-2 py-0.5 rounded-full font-medium {statusConfig[location.status]}">
+						{statusLabel[location.status]}
 					</span>
 				</div>
-			{/if}
-			<svg class="w-4 h-4 text-gray-400 group-hover:text-blue-500 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-				<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-			</svg>
-		</div>
-	</div>
 
-	{#if location.lastSyncedAt}
-		<div class="mt-3 pt-3 border-t border-gray-100 text-xs text-gray-400">
-			Last synced {new Date(location.lastSyncedAt).toLocaleDateString()}
+				{#if addressParts}
+					<div class="flex items-center gap-1 text-sm text-gray-500">
+						<svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+						</svg>
+						<span class="truncate">{addressParts}</span>
+					</div>
+				{/if}
+
+				{#if location.phone}
+					<div class="flex items-center gap-1 text-sm text-gray-500 mt-0.5">
+						<svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
+						</svg>
+						{location.phoneFormatted ?? location.phone}
+					</div>
+				{/if}
+			</div>
+
+			<div class="flex items-center gap-2 shrink-0">
+				{#if location.healthScore !== undefined && location.healthGrade}
+					{@const hc = healthGradeConfig[location.healthGrade]}
+					<div class="relative w-9 h-9" title="Listing health: {location.healthScore}/100">
+						<svg class="w-9 h-9 -rotate-90" viewBox="0 0 36 36">
+							<circle cx="18" cy="18" r="15.9155" fill="none" stroke="#e5e7eb" stroke-width="3.5" />
+							<circle
+								cx="18" cy="18" r="15.9155" fill="none"
+								stroke-width="3.5"
+								stroke-linecap="round"
+								stroke-dasharray="{location.healthScore} {100 - location.healthScore}"
+								class={hc.ring}
+							/>
+						</svg>
+						<span class="absolute inset-0 flex items-center justify-center text-xs font-bold {hc.text}">
+							{location.healthScore}
+						</span>
+					</div>
+				{/if}
+				<svg class="w-4 h-4 text-gray-400 group-hover:text-blue-500 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+				</svg>
+			</div>
 		</div>
-	{/if}
-</a>
+
+		{#if location.lastSyncedAt}
+			<div class="mt-3 pt-3 border-t border-gray-100 text-xs text-gray-400">
+				Last synced {new Date(location.lastSyncedAt).toLocaleDateString()}
+			</div>
+		{/if}
+	</a>
+</div>
