@@ -400,3 +400,271 @@ describe('DELETE /api/locations/[id]/questions/[qId]/answers', () => {
 		expect(res.status).toBe(400);
 	});
 });
+
+describe('PATCH /api/locations/[id]/questions/[qId]/answers', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.mocked(requireAuth).mockReturnValue(makeUser());
+	});
+
+	it('returns 403 for viewer role', async () => {
+		vi.mocked(requireAuth).mockReturnValue(makeUser({ role: 'viewer' }));
+
+		const { PATCH } = await import('../[id]/questions/[questionId]/answers/+server.js');
+		const event = makeEvent(
+			{ id: 'loc-uuid', questionId: 'q-uuid' },
+			'/api/locations/loc-uuid/questions/q-uuid/answers',
+			{ text: 'Updated answer.' }
+		);
+
+		const res = await PATCH(event).catch((r) => r);
+		expect(res.status).toBe(403);
+	});
+
+	it('returns 400 when text is missing', async () => {
+		const { PATCH } = await import('../[id]/questions/[questionId]/answers/+server.js');
+		const event = makeEvent(
+			{ id: 'loc-uuid', questionId: 'q-uuid' },
+			'/api/locations/loc-uuid/questions/q-uuid/answers',
+			{} // no text
+		);
+
+		const res = await PATCH(event).catch((r) => r);
+		expect(res.status).toBe(400);
+	});
+
+	it('returns 400 when no existing owner answer found', async () => {
+		// Location found
+		mockSelect
+			.mockReturnValueOnce({
+				from: vi.fn().mockReturnThis(),
+				where: vi.fn().mockReturnThis(),
+				limit: vi.fn().mockResolvedValue([{ id: 'loc-uuid' }])
+			})
+			// Question found
+			.mockReturnValueOnce({
+				from: vi.fn().mockReturnThis(),
+				where: vi.fn().mockReturnThis(),
+				limit: vi.fn().mockResolvedValue([{
+					id: 'q-uuid',
+					externalId: 'accounts/1/questions/q1',
+					locationId: 'loc-uuid',
+					hasOwnerAnswer: false
+				}])
+			})
+			// No owner answer
+			.mockReturnValueOnce({
+				from: vi.fn().mockReturnThis(),
+				where: vi.fn().mockReturnThis(),
+				limit: vi.fn().mockResolvedValue([])
+			});
+
+		const { PATCH } = await import('../[id]/questions/[questionId]/answers/+server.js');
+		const event = makeEvent(
+			{ id: 'loc-uuid', questionId: 'q-uuid' },
+			'/api/locations/loc-uuid/questions/q-uuid/answers',
+			{ text: 'Updated answer.' }
+		);
+
+		const res = await PATCH(event).catch((r) => r);
+		expect(res.status).toBe(400);
+	});
+
+	it('returns 404 when location not found', async () => {
+		mockSelect.mockReturnValue({
+			from: vi.fn().mockReturnThis(),
+			where: vi.fn().mockReturnThis(),
+			limit: vi.fn().mockResolvedValue([]) // location not found
+		});
+
+		const { PATCH } = await import('../[id]/questions/[questionId]/answers/+server.js');
+		const event = makeEvent(
+			{ id: 'other-loc', questionId: 'q-uuid' },
+			'/api/locations/other-loc/questions/q-uuid/answers',
+			{ text: 'Updated answer.' }
+		);
+
+		const res = await PATCH(event).catch((r) => r);
+		expect(res.status).toBe(404);
+	});
+
+	it('returns 429 when rate limit is exceeded', async () => {
+		const { checkRateLimit } = await import('$lib/server/api/rateLimiter.js');
+		vi.mocked(checkRateLimit).mockResolvedValueOnce({ allowed: false, remaining: 0, resetAt: new Date() });
+
+		const { PATCH } = await import('../[id]/questions/[questionId]/answers/+server.js');
+		const event = makeEvent(
+			{ id: 'loc-uuid', questionId: 'q-uuid' },
+			'/api/locations/loc-uuid/questions/q-uuid/answers',
+			{ text: 'Updated answer.' }
+		);
+
+		const res = await PATCH(event).catch((r) => r);
+		expect(res.status).toBe(429);
+	});
+});
+
+describe('GET /api/locations/[id]/questions/[qId]/answers (suggested)', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.mocked(requireAuth).mockReturnValue(makeUser());
+	});
+
+	it('returns 404 when location not found', async () => {
+		mockSelect.mockReturnValue({
+			from: vi.fn().mockReturnThis(),
+			where: vi.fn().mockReturnThis(),
+			limit: vi.fn().mockResolvedValue([])
+		});
+
+		const { GET } = await import('../[id]/questions/[questionId]/answers/+server.js');
+		const event = makeEvent(
+			{ id: 'no-loc', questionId: 'q-uuid' },
+			'/api/locations/no-loc/questions/q-uuid/answers?suggested=true'
+		);
+
+		const res = await GET(event).catch((r) => r);
+		expect(res.status).toBe(404);
+	});
+
+	it('returns suggested answer text when suggested=true', async () => {
+		const mockLocation = {
+			id: 'loc-uuid',
+			accountId: 'account-uuid',
+			name: 'Acme Cafe',
+			phone: '+1-555-0100',
+			website: 'https://acmecafe.example.com',
+			streetAddress: '123 Main St',
+			city: 'Portland',
+			state: 'OR',
+			postalCode: '97201'
+		};
+
+		const mockQuestion = {
+			id: 'q-uuid',
+			locationId: 'loc-uuid',
+			text: 'What are your hours?',
+			externalId: 'accounts/1/questions/q1',
+			hasOwnerAnswer: false
+		};
+
+		mockSelect
+			// Location lookup
+			.mockReturnValueOnce({
+				from: vi.fn().mockReturnThis(),
+				where: vi.fn().mockReturnThis(),
+				limit: vi.fn().mockResolvedValue([mockLocation])
+			})
+			// Question lookup
+			.mockReturnValueOnce({
+				from: vi.fn().mockReturnThis(),
+				where: vi.fn().mockReturnThis(),
+				limit: vi.fn().mockResolvedValue([mockQuestion])
+			});
+
+		const { GET } = await import('../[id]/questions/[questionId]/answers/+server.js');
+		const event = makeEvent(
+			{ id: 'loc-uuid', questionId: 'q-uuid' },
+			'/api/locations/loc-uuid/questions/q-uuid/answers?suggested=true'
+		);
+		// Override URL to include suggested=true
+		(event as unknown as { url: URL }).url = new URL(
+			'http://localhost/api/locations/loc-uuid/questions/q-uuid/answers?suggested=true'
+		);
+
+		const res = await GET(event);
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body.data.suggested).not.toBeNull();
+		expect(typeof body.data.suggested).toBe('string');
+		expect(body.data.suggested).toContain('hours');
+	});
+
+	it('returns owner answers when suggested=false (default)', async () => {
+		const mockLocation = { id: 'loc-uuid', accountId: 'account-uuid', name: 'Acme Cafe' };
+		const mockQuestion = {
+			id: 'q-uuid',
+			locationId: 'loc-uuid',
+			text: 'Do you have parking?',
+			externalId: 'accounts/1/questions/q1',
+			hasOwnerAnswer: true
+		};
+		const mockOwnerAnswer = {
+			id: 'ans-1',
+			questionId: 'q-uuid',
+			text: 'Yes, free parking!',
+			isOwnerAnswer: true,
+			authorType: 'MERCHANT'
+		};
+
+		mockSelect
+			.mockReturnValueOnce({
+				from: vi.fn().mockReturnThis(),
+				where: vi.fn().mockReturnThis(),
+				limit: vi.fn().mockResolvedValue([mockLocation])
+			})
+			.mockReturnValueOnce({
+				from: vi.fn().mockReturnThis(),
+				where: vi.fn().mockReturnThis(),
+				limit: vi.fn().mockResolvedValue([mockQuestion])
+			})
+			.mockReturnValueOnce({
+				from: vi.fn().mockReturnThis(),
+				where: vi.fn().mockResolvedValue([mockOwnerAnswer])
+			});
+
+		const { GET } = await import('../[id]/questions/[questionId]/answers/+server.js');
+		const event = makeEvent(
+			{ id: 'loc-uuid', questionId: 'q-uuid' },
+			'/api/locations/loc-uuid/questions/q-uuid/answers'
+		);
+
+		const res = await GET(event);
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(Array.isArray(body.data)).toBe(true);
+		expect(body.data[0].isOwnerAnswer).toBe(true);
+	});
+
+	it('returns 404 when question not found', async () => {
+		mockSelect
+			.mockReturnValueOnce({
+				from: vi.fn().mockReturnThis(),
+				where: vi.fn().mockReturnThis(),
+				limit: vi.fn().mockResolvedValue([{ id: 'loc-uuid', accountId: 'account-uuid', name: 'Acme' }])
+			})
+			// Question not found
+			.mockReturnValueOnce({
+				from: vi.fn().mockReturnThis(),
+				where: vi.fn().mockReturnThis(),
+				limit: vi.fn().mockResolvedValue([])
+			});
+
+		const { GET } = await import('../[id]/questions/[questionId]/answers/+server.js');
+		const event = makeEvent(
+			{ id: 'loc-uuid', questionId: 'no-question' },
+			'/api/locations/loc-uuid/questions/no-question/answers'
+		);
+
+		const res = await GET(event).catch((r) => r);
+		expect(res.status).toBe(404);
+	});
+});
+
+describe('POST /api/locations/[id]/questions (sync) — rate limit', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.mocked(requireAuth).mockReturnValue(makeUser());
+	});
+
+	it('returns 429 when Q&A sync rate limit is exceeded', async () => {
+		const { checkRateLimit } = await import('$lib/server/api/rateLimiter.js');
+		vi.mocked(checkRateLimit).mockResolvedValueOnce({ allowed: false, remaining: 0, resetAt: new Date() });
+
+		const { POST } = await import('../[id]/questions/+server.js');
+		const event = makeEvent({ id: 'loc-uuid' }, '/api/locations/loc-uuid/questions');
+
+		const res = await POST(event).catch((r) => r);
+		expect(res.status).toBe(429);
+	});
+});
