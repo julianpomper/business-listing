@@ -11,7 +11,10 @@
 			description: 'Manage your Google listings, hours, photos, and reviews.',
 			authType: 'oauth' as const,
 			connectPath: '/api/connect/google',
-			priority: 'P0'
+			priority: 'P0',
+			setupNote:
+				'Requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET env vars. Create OAuth credentials in Google Cloud Console → APIs & Services → Credentials, then enable the Business Profile API.',
+			docsUrl: 'https://developers.google.com/my-business/content/prereqs'
 		},
 		{
 			id: 'facebook',
@@ -19,7 +22,10 @@
 			description: 'Sync your Facebook Page business info and location.',
 			authType: 'oauth' as const,
 			connectPath: '/api/connect/facebook',
-			priority: 'P0'
+			priority: 'P0',
+			setupNote:
+				'Requires FACEBOOK_APP_ID and FACEBOOK_APP_SECRET env vars. Create a Business app at developers.facebook.com and add the Pages API product.',
+			docsUrl: 'https://developers.facebook.com/docs/pages/getting-started'
 		},
 		{
 			id: 'apple',
@@ -27,7 +33,10 @@
 			description: 'Appear in Apple Maps with accurate business information.',
 			authType: 'oauth' as const,
 			connectPath: '/api/connect/apple',
-			priority: 'P1'
+			priority: 'P1',
+			setupNote:
+				'Requires APPLE_CLIENT_ID, APPLE_TEAM_ID, APPLE_KEY_ID, and APPLE_PRIVATE_KEY env vars. Access must be requested from Apple — see the Apple Developer Portal.',
+			docsUrl: 'https://developer.apple.com/documentation/businessconnectapi'
 		},
 		{
 			id: 'bing',
@@ -36,7 +45,10 @@
 			authType: 'apikey' as const,
 			keyLabel: 'API Key',
 			secretLabel: null,
-			priority: 'P1'
+			priority: 'P1',
+			setupNote:
+				'Uses Azure AD OAuth. Requires BING_CLIENT_ID, BING_CLIENT_SECRET, and optionally BING_TENANT_ID env vars. Register an app in the Azure Portal.',
+			docsUrl: 'https://portal.azure.com/'
 		},
 		{
 			id: 'yelp',
@@ -45,7 +57,9 @@
 			authType: 'apikey' as const,
 			keyLabel: 'API Key',
 			secretLabel: 'Client Secret',
-			priority: 'P1'
+			priority: 'P1',
+			setupNote: 'Get your API Key and Client Secret from the Yelp Developers portal under Manage App.',
+			docsUrl: 'https://www.yelp.com/developers/documentation/v3/authentication'
 		},
 		{
 			id: 'tripadvisor',
@@ -54,7 +68,10 @@
 			authType: 'apikey' as const,
 			keyLabel: 'API Key',
 			secretLabel: null,
-			priority: 'P2'
+			priority: 'P2',
+			setupNote:
+				'Read-only. Request Content API access from the TripAdvisor Developer Portal. Approval may take several days.',
+			docsUrl: 'https://www.tripadvisor.com/developers'
 		},
 		{
 			id: 'foursquare',
@@ -63,7 +80,10 @@
 			authType: 'apikey' as const,
 			keyLabel: 'API Key',
 			secretLabel: null,
-			priority: 'P2'
+			priority: 'P2',
+			setupNote:
+				'Create a project at location.foursquare.com/developer and generate an API key. Used for venue search only.',
+			docsUrl: 'https://location.foursquare.com/developer/docs/getting-started'
 		}
 	];
 
@@ -234,12 +254,25 @@
 							{#if !canManage}
 								<span class="text-xs text-gray-400">Not connected</span>
 							{:else if platform.authType === 'oauth'}
-								<a
-									href={platform.connectPath}
-									class="px-3 py-1.5 text-xs font-semibold bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
-								>
-									Connect
-								</a>
+								<div class="flex items-center gap-2">
+									{#if platform.docsUrl}
+										<a
+											href={platform.docsUrl}
+											target="_blank"
+											rel="noopener noreferrer"
+											class="text-xs text-gray-400 hover:text-gray-600 transition-colors"
+											title={platform.setupNote}
+										>
+											Setup guide ↗
+										</a>
+									{/if}
+									<a
+										href={platform.connectPath}
+										class="px-3 py-1.5 text-xs font-semibold bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+									>
+										Connect
+									</a>
+								</div>
 							{:else}
 								<button
 									onclick={() => toggleForm(platform.id)}
@@ -255,6 +288,21 @@
 				<!-- API key form (collapsible) -->
 				{#if platform.authType === 'apikey' && expandedForms[platform.id] && canManage}
 					<div class="border-t border-gray-100 px-4 py-4 bg-gray-50">
+						{#if platform.setupNote}
+							<p class="text-xs text-gray-500 mb-3">
+								{platform.setupNote}
+								{#if platform.docsUrl}
+									<a
+										href={platform.docsUrl}
+										target="_blank"
+										rel="noopener noreferrer"
+										class="text-blue-600 hover:underline ml-1"
+									>
+										Developer docs ↗
+									</a>
+								{/if}
+							</p>
+						{/if}
 						<form
 							method="POST"
 							action="?/connectApiKey"
