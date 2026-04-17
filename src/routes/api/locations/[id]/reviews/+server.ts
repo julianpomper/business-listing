@@ -15,6 +15,7 @@ import { eq, and, desc, count, avg } from 'drizzle-orm';
 import { requireAuth } from '$lib/server/api/auth.js';
 import { notFound, internalError, forbidden, tooManyRequests } from '$lib/server/api/errors.js';
 import { checkRateLimit } from '$lib/server/api/rateLimiter.js';
+import { parseQuery } from '$lib/server/api/validate.js';
 import { getGoogleAdapter } from '$lib/server/adapters/google/index.js';
 import { getFacebookAdapter } from '$lib/server/adapters/facebook/index.js';
 import { getYelpAdapter } from '$lib/server/adapters/yelp/index.js';
@@ -34,11 +35,10 @@ export async function GET(event: RequestEvent) {
 	const user = requireAuth(event);
 	const id = event.params.id!;
 
-	const query = QuerySchema.parse(Object.fromEntries(event.url.searchParams));
-	const { page, pageSize, platform, status } = query;
-	const offset = (page - 1) * pageSize;
-
 	try {
+		const { page, pageSize, platform, status } = parseQuery(event.url, QuerySchema);
+		const offset = (page - 1) * pageSize;
+
 		// Verify ownership
 		const [location] = await db
 			.select({ id: locations.id })
