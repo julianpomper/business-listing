@@ -50,7 +50,12 @@ const CSV_COLUMNS = [
 
 function escapeCsvField(value: unknown): string {
 	if (value === null || value === undefined) return '';
-	const str = String(value);
+	let str = String(value);
+	// Neutralize spreadsheet formula injection: prefix values that start with a
+	// formula-trigger character so Excel/Sheets do not evaluate them as formulas.
+	if (str.length > 0 && ['=', '+', '-', '@', '\t', '\r'].includes(str[0])) {
+		str = '\t' + str;
+	}
 	// Wrap in quotes if the value contains a comma, newline, or double-quote
 	if (str.includes('"') || str.includes(',') || str.includes('\n') || str.includes('\r')) {
 		return `"${str.replace(/"/g, '""')}"`;

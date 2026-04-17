@@ -8,7 +8,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestEvent } from '@sveltejs/kit';
 import { db } from '$lib/server/db.js';
-import { locations } from '$lib/server/db/schema/index.js';
+import { locations, auditLogs } from '$lib/server/db/schema/index.js';
 import { eq, and, inArray } from 'drizzle-orm';
 import { requireAuth, requireApiKeyScope } from '$lib/server/api/auth.js';
 import { parseBody } from '$lib/server/api/validate.js';
@@ -35,6 +35,26 @@ export async function POST(event: RequestEvent) {
 				)
 			)
 			.returning();
+
+		// Audit log: one entry per affected location so the trail is queryable by entity
+		if (updated.length > 0) {
+			db.insert(auditLogs)
+				.values(
+					updated.map((loc) => ({
+						accountId: user.accountId,
+						userId: user.id,
+						action: 'update' as const,
+						entityType: 'location',
+						entityId: loc.id,
+						after: JSON.stringify(updates),
+						metadata: JSON.stringify({ bulkOperation: true, totalInBatch: ids.length }),
+						ipAddress:
+							event.request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null,
+						userAgent: event.request.headers.get('user-agent') ?? null
+					}))
+				)
+				.catch((err) => console.error('[audit] Failed to log bulk location update:', err));
+		}
 
 		return json({
 			data: updated,

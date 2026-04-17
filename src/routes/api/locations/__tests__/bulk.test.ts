@@ -245,6 +245,41 @@ describe('GET /api/locations/export', () => {
 		expect(text).toContain('"Café, Bistro ""Downtown"""');
 	});
 
+	it('neutralizes formula-injection characters at the start of field values', async () => {
+		const rows = [
+			{
+				id: 'loc-1', name: '=HYPERLINK("http://evil.com","click")', status: 'active',
+				streetAddress: '+1-555-0100', addressLine2: null, city: null, state: null,
+				postalCode: null, countryCode: 'US', latitude: null, longitude: null,
+				phone: '-malicious', website: null, email: '@user',
+				description: null, storeCode: null, timezone: 'UTC', isServiceAreaBusiness: false,
+				facebookUrl: null, twitterUrl: null, instagramUrl: null,
+				googlePlaceId: null, lastSyncedAt: null,
+				createdAt: new Date('2024-01-01'), updatedAt: new Date('2024-01-01')
+			}
+		];
+
+		mockSelect.mockReturnValue({
+			from: vi.fn().mockReturnValue({
+				where: vi.fn().mockReturnValue({
+					limit: vi.fn().mockResolvedValue(rows)
+				})
+			})
+		});
+
+		const event = makeEvent({ user: editorUser });
+		const res = await GET(event);
+		const text = await res.text();
+
+		// Each formula-trigger character must be prefixed with a tab so spreadsheets
+		// do not evaluate the cell as a formula.
+		expect(text).not.toContain('=HYPERLINK');
+		expect(text).toContain('\t=HYPERLINK');
+		expect(text).toContain('\t+1-555-0100');
+		expect(text).toContain('\t-malicious');
+		expect(text).toContain('\t@user');
+	});
+
 	it('returns empty CSV (header only) when no matching locations', async () => {
 		mockSelect.mockReturnValue({
 			from: vi.fn().mockReturnValue({
