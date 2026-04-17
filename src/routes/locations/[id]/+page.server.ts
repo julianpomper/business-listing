@@ -1,6 +1,14 @@
 import { requireAuth } from '$lib/server/auth/guards.js';
 import { db } from '$lib/server/db.js';
-import { locations, platformListings, syncQueue, reviews, media } from '$lib/server/db/schema/index.js';
+import {
+	locations,
+	platformListings,
+	syncQueue,
+	reviews,
+	media,
+	locationLabels,
+	locationLabelAssignments
+} from '$lib/server/db/schema/index.js';
 import { eq, and, desc, count, avg, asc } from 'drizzle-orm';
 import { error } from '@sveltejs/kit';
 import type { ServerLoadEvent } from '@sveltejs/kit';
@@ -19,7 +27,7 @@ export const load = async (event: ServerLoadEvent) => {
 
 	if (!location) throw error(404, 'Location not found');
 
-	const [listings, recentJobs, reviewStats, recentReviews, mediaItems, healthReport] = await Promise.all([
+	const [listings, recentJobs, reviewStats, recentReviews, mediaItems, healthReport, assignedLabelRows, allLabels] = await Promise.all([
 		db.select().from(platformListings).where(eq(platformListings.locationId, id)),
 		db
 			.select()
@@ -42,7 +50,17 @@ export const load = async (event: ServerLoadEvent) => {
 			.from(media)
 			.where(and(eq(media.locationId, id), eq(media.accountId, user.accountId)))
 			.orderBy(asc(media.sortOrder), asc(media.createdAt)),
-		getLocationHealth(id, user.accountId)
+		getLocationHealth(id, user.accountId),
+		db
+			.select({ label: locationLabels })
+			.from(locationLabelAssignments)
+			.innerJoin(locationLabels, eq(locationLabels.id, locationLabelAssignments.labelId))
+			.where(eq(locationLabelAssignments.locationId, id)),
+		db
+			.select()
+			.from(locationLabels)
+			.where(eq(locationLabels.accountId, user.accountId))
+			.orderBy(asc(locationLabels.name))
 	]);
 
 	// Attach presigned URLs to media items (1 hour TTL)
@@ -68,6 +86,8 @@ export const load = async (event: ServerLoadEvent) => {
 		},
 		recentReviews,
 		mediaItems: mediaWithUrls,
-		health: healthReport
+		health: healthReport,
+		assignedLabels: assignedLabelRows.map((r) => r.label),
+		allLabels
 	};
 };

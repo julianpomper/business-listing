@@ -6,15 +6,17 @@
 	import type { BulkUpdates } from '$lib/components/BulkEditModal.svelte';
 
 	let { data } = $props();
-	const { locations, meta, filters } = $derived(data);
+	const { locations, meta, filters, allLabels } = $derived(data);
 
 	let searchValue = $state<string>('');
 	let statusFilter = $state<string>('');
+	let labelFilter = $state<string>('');
 
 	// Sync filter state when data (and thus filters) changes on navigation
 	$effect(() => {
 		searchValue = filters.q ?? '';
 		statusFilter = filters.status ?? '';
+		labelFilter = filters.labelId ?? '';
 	});
 
 	let searchTimeout: ReturnType<typeof setTimeout>;
@@ -31,10 +33,16 @@
 		else params.delete('q');
 		if (statusFilter) params.set('status', statusFilter);
 		else params.delete('status');
+		if (labelFilter) params.set('labelId', labelFilter);
+		else params.delete('labelId');
 		goto(`?${params.toString()}`, { keepFocus: true });
 	}
 
 	function onStatusChange() {
+		applyFilters();
+	}
+
+	function onLabelChange() {
 		applyFilters();
 	}
 
@@ -146,6 +154,48 @@
 		if (filters.status) params.set('status', filters.status);
 		window.location.href = `/api/locations/export${params.size ? `?${params}` : ''}`;
 	}
+
+	// ── Bulk label actions ─────────────────────────────────────────────────────
+
+	let showBulkLabelModal = $state(false);
+	let bulkLabelMode = $state<'assign' | 'remove'>('assign');
+	let bulkLabelSelectedIds = $state<Set<string>>(new Set());
+	let isBulkLabeling = $state(false);
+
+	function openBulkLabel(mode: 'assign' | 'remove') {
+		bulkLabelMode = mode;
+		bulkLabelSelectedIds = new Set();
+		showBulkLabelModal = true;
+	}
+
+	async function handleBulkLabel() {
+		if (bulkLabelSelectedIds.size === 0) return;
+		isBulkLabeling = true;
+		bulkActionError = '';
+		try {
+			const method = bulkLabelMode === 'assign' ? 'POST' : 'DELETE';
+			const res = await fetch('/api/locations/bulk-labels', {
+				method,
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					locationIds: [...selectedIds],
+					labelIds: [...bulkLabelSelectedIds]
+				})
+			});
+			if (!res.ok) {
+				const body = await res.json().catch(() => ({}));
+				bulkActionError = body?.error ?? 'Bulk label action failed';
+				return;
+			}
+			const action = bulkLabelMode === 'assign' ? 'assigned to' : 'removed from';
+			bulkActionSuccess = `Labels ${action} ${selectedIds.size} location${selectedIds.size === 1 ? '' : 's'}`;
+			showBulkLabelModal = false;
+			clearSelection();
+			await invalidateAll();
+		} finally {
+			isBulkLabeling = false;
+		}
+	}
 </script>
 
 <svelte:head>
@@ -186,8 +236,8 @@
 	</div>
 
 	<!-- Filters -->
-	<div class="flex gap-3 mb-6">
-		<div class="relative flex-1 max-w-sm">
+	<div class="flex gap-3 mb-6 flex-wrap">
+		<div class="relative flex-1 min-w-[180px] max-w-sm">
 			<svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 				<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
 			</svg>
@@ -211,6 +261,19 @@
 			<option value="suspended">Suspended</option>
 			<option value="closed">Closed</option>
 		</select>
+
+		{#if allLabels.length > 0}
+			<select
+				bind:value={labelFilter}
+				onchange={onLabelChange}
+				class="px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white"
+			>
+				<option value="">All labels</option>
+				{#each allLabels as label}
+					<option value={label.id}>{label.name}</option>
+				{/each}
+			</select>
+		{/if}
 	</div>
 
 	<!-- Feedback banners -->
@@ -245,11 +308,11 @@
 	<!-- List -->
 	{#if locations.length === 0}
 		<div class="bg-white border border-gray-200 rounded-xl p-12 text-center">
-			{#if filters.q || filters.status}
+			{#if filters.q || filters.status || filters.labelId}
 				<svg class="w-10 h-10 text-gray-300 mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
 				</svg>
-				<p class="text-gray-500">No locations match your search</p>
+				<p class="text-gray-500">No locations match your filters</p>
 				<a href="/locations" class="mt-2 inline-block text-sm text-blue-600 hover:text-blue-700">Clear filters</a>
 			{:else}
 				<svg class="w-10 h-10 text-gray-300 mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -361,6 +424,19 @@
 			Edit
 		</button>
 
+		{#if allLabels.length > 0}
+			<button
+				type="button"
+				onclick={() => openBulkLabel('assign')}
+				class="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-white/10 hover:bg-white/20 rounded-lg transition-colors"
+			>
+				<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
+				</svg>
+				Label
+			</button>
+		{/if}
+
 		<button
 			type="button"
 			onclick={handleBulkSync}
@@ -414,4 +490,65 @@
 		onClose={() => (showBulkEdit = false)}
 		onSave={handleBulkSave}
 	/>
+{/if}
+
+<!-- Bulk label modal -->
+{#if showBulkLabelModal}
+	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label={bulkLabelMode === 'assign' ? 'Assign labels' : 'Remove labels'}>
+		<div class="bg-white rounded-xl shadow-xl w-full max-w-sm p-6">
+			<h2 class="text-lg font-semibold text-gray-900 mb-1">
+				{bulkLabelMode === 'assign' ? 'Assign labels' : 'Remove labels'}
+			</h2>
+			<p class="text-sm text-gray-500 mb-4">
+				{bulkLabelMode === 'assign' ? 'Add' : 'Remove'} labels {bulkLabelMode === 'assign' ? 'to' : 'from'} {selectedCount} selected location{selectedCount === 1 ? '' : 's'}.
+			</p>
+
+			<div class="space-y-2 mb-6 max-h-60 overflow-y-auto">
+				{#each allLabels as label}
+					<label class="flex items-center gap-3 p-2 rounded-lg hover:bg-gray-50 cursor-pointer">
+						<input
+							type="checkbox"
+							checked={bulkLabelSelectedIds.has(label.id)}
+							onchange={() => {
+								const next = new Set(bulkLabelSelectedIds);
+								if (next.has(label.id)) next.delete(label.id);
+								else next.add(label.id);
+								bulkLabelSelectedIds = next;
+							}}
+							class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+						/>
+						<span
+							class="w-2.5 h-2.5 rounded-full shrink-0"
+							style={label.color ? `background-color: ${label.color}` : 'background-color: #94a3b8'}
+						></span>
+						<span class="text-sm text-gray-800">{label.name}</span>
+					</label>
+				{/each}
+			</div>
+
+			<div class="flex items-center justify-end gap-3">
+				<button
+					type="button"
+					onclick={() => (showBulkLabelModal = false)}
+					class="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
+				>
+					Cancel
+				</button>
+				<button
+					type="button"
+					onclick={handleBulkLabel}
+					disabled={bulkLabelSelectedIds.size === 0 || isBulkLabeling}
+					class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+				>
+					{#if isBulkLabeling}
+						<svg class="w-4 h-4 animate-spin inline mr-1" fill="none" viewBox="0 0 24 24">
+							<circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+							<path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+						</svg>
+					{/if}
+					{bulkLabelMode === 'assign' ? 'Assign' : 'Remove'}
+				</button>
+			</div>
+		</div>
+	</div>
 {/if}

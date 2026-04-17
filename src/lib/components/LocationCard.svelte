@@ -1,8 +1,13 @@
 <script lang="ts">
 	import type { Location } from '$lib/server/db/schema/locations.js';
+	import type { LocationLabel } from '$lib/server/db/schema/location_labels.js';
 
 	interface Props {
-		location: Location & { healthScore?: number; healthGrade?: 'excellent' | 'good' | 'fair' | 'poor' };
+		location: Location & {
+			healthScore?: number;
+			healthGrade?: 'excellent' | 'good' | 'fair' | 'poor';
+			labels?: LocationLabel[];
+		};
 		selectable?: boolean;
 		selected?: boolean;
 		onToggleSelect?: (id: string) => void;
@@ -109,6 +114,25 @@
 							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
 						</svg>
 						{location.phoneFormatted ?? location.phone}
+					</div>
+				{/if}
+
+				{#if location.labels && location.labels.length > 0}
+					<div class="flex flex-wrap gap-1 mt-1.5">
+						{#each location.labels as label}
+							<span
+								class="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full font-medium"
+								style={label.color
+									? `background-color: ${label.color}18; color: ${label.color}`
+									: 'background-color: #f1f5f9; color: #64748b'}
+							>
+								<span
+									class="w-1.5 h-1.5 rounded-full shrink-0"
+									style={label.color ? `background-color: ${label.color}` : 'background-color: #94a3b8'}
+								></span>
+								{label.name}
+							</span>
+						{/each}
 					</div>
 				{/if}
 			</div>

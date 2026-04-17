@@ -7,7 +7,58 @@
 	import MediaGallery from '$lib/components/MediaGallery.svelte';
 
 	let { data } = $props();
-	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems, health } = $derived(data);
+	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems, health, assignedLabels, allLabels } = $derived(data);
+
+	// ── Labels ────────────────────────────────────────────────────────────────────
+	let showLabelPicker = $state(false);
+	let pendingLabelIds = $state<Set<string>>(new Set());
+	let isSavingLabels = $state(false);
+
+	function openLabelPicker() {
+		pendingLabelIds = new Set(assignedLabels.map((l: { id: string }) => l.id));
+		showLabelPicker = true;
+	}
+
+	async function saveLabelAssignments() {
+		isSavingLabels = true;
+		try {
+			const currentIds = new Set(assignedLabels.map((l: { id: string }) => l.id));
+			const toAdd = [...pendingLabelIds].filter((id) => !currentIds.has(id));
+			const toRemove = [...currentIds].filter((id) => !pendingLabelIds.has(id));
+
+			const reqs: Promise<Response>[] = [];
+			if (toAdd.length > 0) {
+				reqs.push(
+					fetch(`/api/locations/${location.id}/labels`, {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({ labelIds: toAdd })
+					})
+				);
+			}
+			if (toRemove.length > 0) {
+				reqs.push(
+					fetch(`/api/locations/${location.id}/labels`, {
+						method: 'DELETE',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({ labelIds: toRemove })
+					})
+				);
+			}
+
+			const results = await Promise.all(reqs);
+			const allOk = results.every((r) => r.ok);
+			if (allOk) {
+				showLabelPicker = false;
+				await invalidateAll();
+				showToast('Labels updated', 'success');
+			} else {
+				showToast('Failed to update labels', 'error');
+			}
+		} finally {
+			isSavingLabels = false;
+		}
+	}
 
 	const gradeConfig = {
 		excellent: { bar: 'bg-green-500', text: 'text-green-700', bg: 'bg-green-50', label: 'Excellent' },
@@ -120,6 +171,36 @@
 			{#if addressParts}
 				<p class="mt-1 text-gray-500 text-sm">{addressParts}</p>
 			{/if}
+
+			<!-- Label chips + assignment trigger -->
+			<div class="mt-2 flex flex-wrap items-center gap-1.5">
+				{#each assignedLabels as label (label.id)}
+					<span
+						class="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full font-medium"
+						style={label.color
+							? `background-color: ${label.color}18; color: ${label.color}`
+							: 'background-color: #f1f5f9; color: #64748b'}
+					>
+						<span
+							class="w-1.5 h-1.5 rounded-full shrink-0"
+							style={label.color ? `background-color: ${label.color}` : 'background-color: #94a3b8'}
+						></span>
+						{label.name}
+					</span>
+				{/each}
+				{#if allLabels.length > 0}
+					<button
+						type="button"
+						onclick={openLabelPicker}
+						class="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full font-medium text-gray-500 border border-dashed border-gray-300 hover:border-blue-400 hover:text-blue-600 transition-colors"
+					>
+						<svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+						</svg>
+						{assignedLabels.length === 0 ? 'Add label' : 'Edit labels'}
+					</button>
+				{/if}
+			</div>
 		</div>
 
 		<div class="flex items-center gap-2 shrink-0">
@@ -513,3 +594,60 @@
 		</div>
 	</div>
 </div>
+
+<!-- Label picker modal -->
+{#if showLabelPicker}
+	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Edit labels">
+		<div class="bg-white rounded-xl shadow-xl w-full max-w-sm p-6">
+			<h2 class="text-lg font-semibold text-gray-900 mb-1">Edit labels</h2>
+			<p class="text-sm text-gray-500 mb-4">Select labels to assign to this location.</p>
+
+			{#if allLabels.length === 0}
+				<p class="text-sm text-gray-500 mb-4">
+					No labels yet. <a href="/settings/labels" class="text-blue-600 hover:text-blue-700">Create labels</a> in Settings.
+				</p>
+			{:else}
+				<div class="space-y-2 mb-6 max-h-60 overflow-y-auto">
+					{#each allLabels as label (label.id)}
+						<label class="flex items-center gap-3 p-2 rounded-lg hover:bg-gray-50 cursor-pointer">
+							<input
+								type="checkbox"
+								checked={pendingLabelIds.has(label.id)}
+								onchange={() => {
+									const next = new Set(pendingLabelIds);
+									if (next.has(label.id)) next.delete(label.id);
+									else next.add(label.id);
+									pendingLabelIds = next;
+								}}
+								class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+							/>
+							<span
+								class="w-2.5 h-2.5 rounded-full shrink-0"
+								style={label.color ? `background-color: ${label.color}` : 'background-color: #94a3b8'}
+							></span>
+							<span class="text-sm text-gray-800">{label.name}</span>
+						</label>
+					{/each}
+				</div>
+			{/if}
+
+			<div class="flex items-center justify-end gap-3">
+				<button
+					type="button"
+					onclick={() => (showLabelPicker = false)}
+					class="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
+				>
+					Cancel
+				</button>
+				<button
+					type="button"
+					onclick={saveLabelAssignments}
+					disabled={isSavingLabels}
+					class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
+				>
+					{isSavingLabels ? 'Saving…' : 'Save'}
+				</button>
+			</div>
+		</div>
+	</div>
+{/if}

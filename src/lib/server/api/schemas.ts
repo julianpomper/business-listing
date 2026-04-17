@@ -50,7 +50,8 @@ export const ListLocationsQuerySchema = z.object({
 	page: z.coerce.number().int().min(1).optional().default(1),
 	pageSize: z.coerce.number().int().min(1).max(100).optional().default(20),
 	q: z.string().max(255).optional(),
-	status: z.enum(['draft', 'active', 'suspended', 'closed']).optional()
+	status: z.enum(['draft', 'active', 'suspended', 'closed']).optional(),
+	labelId: z.string().uuid().optional()
 });
 
 // Fields that can be bulk-updated (excludes name, coordinates, store codes, google IDs)
@@ -79,8 +80,45 @@ export const BulkUpdateLocationsSchema = z.object({
 export const ExportLocationsQuerySchema = z.object({
 	ids: z.string().optional(), // comma-separated UUIDs for selected export
 	q: z.string().max(255).optional(),
-	status: z.enum(['draft', 'active', 'suspended', 'closed']).optional()
+	status: z.enum(['draft', 'active', 'suspended', 'closed']).optional(),
+	labelId: z.string().uuid().optional()
 });
+
+// ─── Location Labels ──────────────────────────────────────────────────────────
+
+export const CreateLabelSchema = z.object({
+	name: z.string().min(1).max(100),
+	color: z
+		.string()
+		.regex(/^#[0-9a-fA-F]{6}$/, 'Color must be a valid hex color (e.g. #3b82f6)')
+		.optional(),
+	description: z.string().max(500).optional()
+});
+
+export const UpdateLabelSchema = CreateLabelSchema.partial().refine(
+	(data) => Object.keys(data).length > 0,
+	{ message: 'At least one field must be provided' }
+);
+
+export const AssignLabelsSchema = z.object({
+	labelIds: z.array(z.string().uuid()).min(1).max(50)
+});
+
+export const BulkAssignLabelsSchema = z.object({
+	locationIds: z.array(z.string().uuid()).min(1).max(100),
+	labelIds: z.array(z.string().uuid()).min(1).max(50)
+});
+
+export const BulkRemoveLabelsSchema = z.object({
+	locationIds: z.array(z.string().uuid()).min(1).max(100),
+	labelIds: z.array(z.string().uuid()).min(1).max(50)
+});
+
+export type CreateLabelInput = z.infer<typeof CreateLabelSchema>;
+export type UpdateLabelInput = z.infer<typeof UpdateLabelSchema>;
+export type AssignLabelsInput = z.infer<typeof AssignLabelsSchema>;
+export type BulkAssignLabelsInput = z.infer<typeof BulkAssignLabelsSchema>;
+export type BulkRemoveLabelsInput = z.infer<typeof BulkRemoveLabelsSchema>;
 
 // ─── Platform Connections ─────────────────────────────────────────────────────
 
