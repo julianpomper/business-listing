@@ -5,6 +5,9 @@
  *   DELETE /api/locations/:id/labels
  *   POST   /api/locations/bulk-labels
  *   DELETE /api/locations/bulk-labels
+ *
+ * EAS-175: audit log calls verified for POST and DELETE on both per-location
+ * and bulk label assignment endpoints.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -23,6 +26,15 @@ vi.mock('$lib/server/db.js', () => ({
 		insert: mockInsert,
 		delete: mockDelete
 	}
+}));
+
+// ── Audit mock ────────────────────────────────────────────────────────────────
+
+const mockWriteAuditLog = vi.fn();
+
+vi.mock('$lib/server/audit.js', () => ({
+	writeAuditLog: mockWriteAuditLog,
+	requestContext: () => ({ ipAddress: '127.0.0.1', userAgent: 'test' })
 }));
 
 vi.mock('$lib/server/db/schema/index.js', () => ({
@@ -210,6 +222,52 @@ describe('POST /api/locations/:id/labels', () => {
 		const json = await res.json();
 		expect(json.data).toHaveLength(1);
 	});
+
+	it('(EAS-175) writes audit log when labels are assigned', async () => {
+		mockSelect.mockReturnValueOnce({
+			from: vi.fn().mockReturnValue({
+				where: vi.fn().mockReturnValue({
+					limit: vi.fn().mockResolvedValue([{ id: LOC_ID }])
+				})
+			})
+		});
+		mockSelect.mockReturnValueOnce({
+			from: vi.fn().mockReturnValue({
+				where: vi.fn().mockResolvedValue([{ id: LABEL_ID_1 }])
+			})
+		});
+		mockInsert.mockReturnValueOnce({
+			values: vi.fn().mockReturnValue({
+				onConflictDoNothing: vi.fn().mockResolvedValue(undefined)
+			})
+		});
+		mockSelect.mockReturnValueOnce({
+			from: vi.fn().mockReturnValue({
+				innerJoin: vi.fn().mockReturnValue({
+					where: vi.fn().mockResolvedValue([
+						{ label: { id: LABEL_ID_1, name: 'North Region', color: '#3b82f6' } }
+					])
+				})
+			})
+		});
+
+		const event = makeEvent({
+			user: editorUser,
+			params: { id: LOC_ID },
+			body: { labelIds: [LABEL_ID_1] }
+		});
+		await POST(event);
+		expect(mockWriteAuditLog).toHaveBeenCalledOnce();
+		expect(mockWriteAuditLog).toHaveBeenCalledWith(
+			expect.objectContaining({
+				accountId: editorUser.accountId,
+				userId: editorUser.id,
+				action: 'update',
+				entityType: 'location',
+				entityId: LOC_ID
+			})
+		);
+	});
 });
 
 // ── DELETE /api/locations/:id/labels ─────────────────────────────────────────
@@ -252,6 +310,36 @@ describe('DELETE /api/locations/:id/labels', () => {
 		});
 		const res = await DELETE(event);
 		expect(res.status).toBe(200);
+	});
+
+	it('(EAS-175) writes audit log when labels are removed', async () => {
+		mockSelect.mockReturnValueOnce({
+			from: vi.fn().mockReturnValue({
+				where: vi.fn().mockReturnValue({
+					limit: vi.fn().mockResolvedValue([{ id: LOC_ID }])
+				})
+			})
+		});
+		mockDelete.mockReturnValueOnce({
+			where: vi.fn().mockResolvedValue(undefined)
+		});
+
+		const event = makeEvent({
+			user: editorUser,
+			params: { id: LOC_ID },
+			body: { labelIds: [LABEL_ID_1] }
+		});
+		await DELETE(event);
+		expect(mockWriteAuditLog).toHaveBeenCalledOnce();
+		expect(mockWriteAuditLog).toHaveBeenCalledWith(
+			expect.objectContaining({
+				accountId: editorUser.accountId,
+				userId: editorUser.id,
+				action: 'update',
+				entityType: 'location',
+				entityId: LOC_ID
+			})
+		);
 	});
 });
 
@@ -317,6 +405,41 @@ describe('POST /api/locations/bulk-labels', () => {
 		const json = await res.json();
 		expect(json.data.assignedCount).toBe(2);
 	});
+
+	it('(EAS-175) writes one audit log entry per location when bulk-assigning', async () => {
+		const LOC_ID_2 = 'a2b3c4d5-e6f7-4b8c-9d0e-f1a2b3c4d5e6';
+		// Owned locations — returns 2
+		mockSelect.mockReturnValueOnce({
+			from: vi.fn().mockReturnValue({
+				where: vi.fn().mockResolvedValue([{ id: LOC_ID }, { id: LOC_ID_2 }])
+			})
+		});
+		// Valid labels — returns 1
+		mockSelect.mockReturnValueOnce({
+			from: vi.fn().mockReturnValue({
+				where: vi.fn().mockResolvedValue([{ id: LABEL_ID_1 }])
+			})
+		});
+		mockInsert.mockReturnValueOnce({
+			values: vi.fn().mockReturnValue({
+				onConflictDoNothing: vi.fn().mockResolvedValue(undefined)
+			})
+		});
+
+		const event = makeEvent({
+			user: editorUser,
+			body: { locationIds: [LOC_ID, LOC_ID_2], labelIds: [LABEL_ID_1] }
+		});
+		await POST(event);
+		// One audit entry per owned location
+		expect(mockWriteAuditLog).toHaveBeenCalledTimes(2);
+		expect(mockWriteAuditLog).toHaveBeenCalledWith(
+			expect.objectContaining({ entityId: LOC_ID, action: 'update', entityType: 'location' })
+		);
+		expect(mockWriteAuditLog).toHaveBeenCalledWith(
+			expect.objectContaining({ entityId: LOC_ID_2, action: 'update', entityType: 'location' })
+		);
+	});
 });
 
 // ── DELETE /api/locations/bulk-labels ────────────────────────────────────────
@@ -364,5 +487,30 @@ describe('DELETE /api/locations/bulk-labels', () => {
 		expect(res.status).toBe(200);
 		const json = await res.json();
 		expect(json.data.removed).toBe(true);
+	});
+
+	it('(EAS-175) writes one audit log entry per location when bulk-removing', async () => {
+		const LOC_ID_2 = 'a2b3c4d5-e6f7-4b8c-9d0e-f1a2b3c4d5e6';
+		mockSelect.mockReturnValueOnce({
+			from: vi.fn().mockReturnValue({
+				where: vi.fn().mockResolvedValue([{ id: LOC_ID }, { id: LOC_ID_2 }])
+			})
+		});
+		mockDelete.mockReturnValueOnce({
+			where: vi.fn().mockResolvedValue(undefined)
+		});
+
+		const event = makeEvent({
+			user: editorUser,
+			body: { locationIds: [LOC_ID, LOC_ID_2], labelIds: [LABEL_ID_1] }
+		});
+		await DELETE(event);
+		expect(mockWriteAuditLog).toHaveBeenCalledTimes(2);
+		expect(mockWriteAuditLog).toHaveBeenCalledWith(
+			expect.objectContaining({ entityId: LOC_ID, action: 'update', entityType: 'location' })
+		);
+		expect(mockWriteAuditLog).toHaveBeenCalledWith(
+			expect.objectContaining({ entityId: LOC_ID_2, action: 'update', entityType: 'location' })
+		);
 	});
 });

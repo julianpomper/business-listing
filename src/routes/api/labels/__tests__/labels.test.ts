@@ -4,6 +4,8 @@
  *   POST /api/labels
  *   PATCH  /api/labels/:id
  *   DELETE /api/labels/:id
+ *
+ * EAS-175: audit log calls verified for POST, PATCH, DELETE.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -24,6 +26,15 @@ vi.mock('$lib/server/db.js', () => ({
 		update: mockUpdate,
 		delete: mockDelete
 	}
+}));
+
+// ── Audit mock ────────────────────────────────────────────────────────────────
+
+const mockWriteAuditLog = vi.fn();
+
+vi.mock('$lib/server/audit.js', () => ({
+	writeAuditLog: mockWriteAuditLog,
+	requestContext: () => ({ ipAddress: '127.0.0.1', userAgent: 'test' })
 }));
 
 vi.mock('$lib/server/db/schema/index.js', () => ({
@@ -189,6 +200,30 @@ describe('POST /api/labels', () => {
 		const event = makeEvent({ user: editorUser, body: { name: 'North Region' } });
 		await expect(POST(event)).rejects.toMatchObject({ status: 409 });
 	});
+
+	it('(EAS-175) writes audit log on successful create', async () => {
+		const created = { id: LABEL_ID, accountId: 'acc-1', name: 'Audit Label', color: '#3b82f6', description: null };
+		mockInsert.mockReturnValue({
+			values: vi.fn().mockReturnValue({
+				returning: vi.fn().mockResolvedValue([created])
+			})
+		});
+		const event = makeEvent({
+			user: editorUser,
+			body: { name: 'Audit Label', color: '#3b82f6' }
+		});
+		await POST(event);
+		expect(mockWriteAuditLog).toHaveBeenCalledOnce();
+		expect(mockWriteAuditLog).toHaveBeenCalledWith(
+			expect.objectContaining({
+				accountId: editorUser.accountId,
+				userId: editorUser.id,
+				action: 'create',
+				entityType: 'label',
+				entityId: LABEL_ID
+			})
+		);
+	});
 });
 
 // ── PATCH /api/labels/:id ─────────────────────────────────────────────────────
@@ -251,6 +286,33 @@ describe('PATCH /api/labels/:id', () => {
 		const json = await res.json();
 		expect(json.data.name).toBe('Renamed');
 	});
+
+	it('(EAS-175) writes audit log on successful rename', async () => {
+		const updated = { id: LABEL_ID, accountId: 'acc-1', name: 'Renamed', color: null, description: null };
+		mockUpdate.mockReturnValue({
+			set: vi.fn().mockReturnValue({
+				where: vi.fn().mockReturnValue({
+					returning: vi.fn().mockResolvedValue([updated])
+				})
+			})
+		});
+		const event = makeEvent({
+			user: editorUser,
+			params: { id: LABEL_ID },
+			body: { name: 'Renamed' }
+		});
+		await PATCH(event);
+		expect(mockWriteAuditLog).toHaveBeenCalledOnce();
+		expect(mockWriteAuditLog).toHaveBeenCalledWith(
+			expect.objectContaining({
+				accountId: editorUser.accountId,
+				userId: editorUser.id,
+				action: 'update',
+				entityType: 'label',
+				entityId: LABEL_ID
+			})
+		);
+	});
 });
 
 // ── DELETE /api/labels/:id ────────────────────────────────────────────────────
@@ -294,5 +356,25 @@ describe('DELETE /api/labels/:id', () => {
 		expect(res.status).toBe(200);
 		const json = await res.json();
 		expect(json.data.id).toBe(LABEL_ID);
+	});
+
+	it('(EAS-175) writes audit log on successful delete', async () => {
+		mockDelete.mockReturnValue({
+			where: vi.fn().mockReturnValue({
+				returning: vi.fn().mockResolvedValue([{ id: LABEL_ID }])
+			})
+		});
+		const event = makeEvent({ user: editorUser, params: { id: LABEL_ID } });
+		await DELETE(event);
+		expect(mockWriteAuditLog).toHaveBeenCalledOnce();
+		expect(mockWriteAuditLog).toHaveBeenCalledWith(
+			expect.objectContaining({
+				accountId: editorUser.accountId,
+				userId: editorUser.id,
+				action: 'delete',
+				entityType: 'label',
+				entityId: LABEL_ID
+			})
+		);
 	});
 });

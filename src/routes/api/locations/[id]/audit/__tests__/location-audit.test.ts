@@ -7,6 +7,8 @@
  * - Returns paginated audit log entries for the location.
  * - Filters by action, actorId, dateFrom, dateTo are applied.
  * - Actor name/email is joined from the users table.
+ * - (EAS-175) Viewer-role users receive responses with ipAddress stripped.
+ * - (EAS-175) Non-viewer users receive ipAddress in responses.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -49,6 +51,15 @@ const authedUser: AuthUser = {
 	email: 'admin@example.com',
 	name: 'Admin',
 	role: 'admin'
+};
+
+const viewerUser: AuthUser = {
+	id: USER_ID,
+	accountId: ACCOUNT_ID,
+	keycloakId: 'kc-2',
+	email: 'viewer@example.com',
+	name: 'Viewer',
+	role: 'viewer'
 };
 
 function makeEvent(opts: {
@@ -168,5 +179,102 @@ describe('GET /api/locations/[id]/audit', () => {
 		expect(body.meta.pageSize).toBe(10);
 		expect(body.meta.total).toBe(50);
 		expect(body.meta.totalPages).toBe(5);
+	});
+
+	// ── EAS-175: viewer IP strip ──────────────────────────────────────────────
+
+	it('strips ipAddress for viewer-role users', async () => {
+		const fakeLocation = { id: LOCATION_ID };
+		const fakeEntries = [
+			{
+				id: 'entry-1',
+				action: 'update',
+				entityType: 'location',
+				entityId: LOCATION_ID,
+				before: null,
+				after: null,
+				metadata: null,
+				ipAddress: '10.0.0.1',
+				createdAt: new Date('2026-01-01T12:00:00Z'),
+				actorId: USER_ID,
+				actorName: 'Viewer',
+				actorEmail: 'viewer@example.com'
+			}
+		];
+
+		mockSelect.mockReturnValueOnce(makeSelectChain([fakeLocation]));
+		mockSelect.mockReturnValueOnce(makeSelectChain(fakeEntries));
+		mockSelect.mockReturnValueOnce(makeSelectChain([{ total: 1 }]));
+
+		const res = await GET(makeEvent({ user: viewerUser }));
+		expect(res.status).toBe(200);
+
+		const body = await res.json();
+		expect(body.data).toHaveLength(1);
+		// ipAddress must not be present in any entry
+		expect(body.data[0]).not.toHaveProperty('ipAddress');
+		// other fields are still present
+		expect(body.data[0].action).toBe('update');
+		expect(body.data[0].actorId).toBe(USER_ID);
+	});
+
+	it('includes ipAddress for admin-role users', async () => {
+		const fakeLocation = { id: LOCATION_ID };
+		const fakeEntries = [
+			{
+				id: 'entry-2',
+				action: 'create',
+				entityType: 'location',
+				entityId: LOCATION_ID,
+				before: null,
+				after: null,
+				metadata: null,
+				ipAddress: '192.168.1.1',
+				createdAt: new Date('2026-01-01T12:00:00Z'),
+				actorId: USER_ID,
+				actorName: 'Admin',
+				actorEmail: 'admin@example.com'
+			}
+		];
+
+		mockSelect.mockReturnValueOnce(makeSelectChain([fakeLocation]));
+		mockSelect.mockReturnValueOnce(makeSelectChain(fakeEntries));
+		mockSelect.mockReturnValueOnce(makeSelectChain([{ total: 1 }]));
+
+		const res = await GET(makeEvent({ user: authedUser }));
+		expect(res.status).toBe(200);
+
+		const body = await res.json();
+		expect(body.data).toHaveLength(1);
+		// ipAddress must be present for admin
+		expect(body.data[0].ipAddress).toBe('192.168.1.1');
+	});
+
+	it('strips ipAddress for viewer even when ipAddress is null', async () => {
+		const fakeLocation = { id: LOCATION_ID };
+		const fakeEntries = [
+			{
+				id: 'entry-3',
+				action: 'delete',
+				entityType: 'location',
+				entityId: LOCATION_ID,
+				before: null,
+				after: null,
+				metadata: null,
+				ipAddress: null,
+				createdAt: new Date('2026-01-01T12:00:00Z'),
+				actorId: USER_ID,
+				actorName: 'Viewer',
+				actorEmail: 'viewer@example.com'
+			}
+		];
+
+		mockSelect.mockReturnValueOnce(makeSelectChain([fakeLocation]));
+		mockSelect.mockReturnValueOnce(makeSelectChain(fakeEntries));
+		mockSelect.mockReturnValueOnce(makeSelectChain([{ total: 1 }]));
+
+		const res = await GET(makeEvent({ user: viewerUser }));
+		const body = await res.json();
+		expect(body.data[0]).not.toHaveProperty('ipAddress');
 	});
 });
