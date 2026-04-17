@@ -1,11 +1,11 @@
 /**
- * EAS-145 QA Tests — Analytics API routes
+ * EAS-145 / EAS-153 QA Tests — Analytics API routes
  *
  * Covers:
- *  - GET /api/analytics   — auth guards, date validation, multi-tenant isolation
- *  - POST /api/analytics  — role restriction (viewer must be blocked), queue export presence
- *  - GET /api/analytics/[locationId] — auth guards, cross-account 404
- *  - GET /api/analytics/export — auth guards, CSV injection safety
+ *  - GET /api/analytics   — auth guards, date validation, 365-day cap, rate limiting, multi-tenant isolation
+ *  - POST /api/analytics  — role restriction (viewer must be blocked), rate limiting, queue export presence
+ *  - GET /api/analytics/[locationId] — auth guards, 365-day cap, rate limiting, cross-account 404
+ *  - GET /api/analytics/export — auth guards, 365-day cap, rate limiting, CSV injection safety
  *  - queues.ts exports — ANALYTICS_QUEUE_NAME, enqueueAnalyticsJob, AnalyticsJobData presence
  *  - analytics service — scheduleAnalyticsSync uses enqueueAnalyticsJob
  */
@@ -68,6 +68,14 @@ vi.mock('drizzle-orm', () => ({
 	inArray: (col: unknown, vals: unknown) => ({ col, vals, op: 'inArray' }),
 	sum: (col: unknown) => ({ col, fn: 'sum' }),
 	sql: Object.assign((strings: TemplateStringsArray, ...values: unknown[]) => ({ raw: strings.join(''), values }), { raw: '' })
+}));
+
+// ─── Rate limiter mock ────────────────────────────────────────────────────────
+
+const mockCheckRateLimit = vi.fn().mockResolvedValue({ allowed: true, resetInSecs: 0 });
+
+vi.mock('$lib/server/api/rateLimiter.js', () => ({
+	checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args)
 }));
 
 // Mock the queue to avoid real Valkey connections
@@ -179,6 +187,7 @@ describe('queues.ts analytics exports', () => {
 describe('GET /api/analytics', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mockCheckRateLimit.mockResolvedValue({ allowed: true, resetInSecs: 0 });
 		setupEmptyDbResponse();
 	});
 
@@ -256,6 +265,37 @@ describe('GET /api/analytics', () => {
 		// We verify the mock was called (proving account scoping runs)
 		expect(mockDbSelectFn).toHaveBeenCalled();
 	});
+
+	it('returns 400 when date range exceeds 365 days', async () => {
+		const { GET } = await import('../+server.js');
+		const event = makeEvent({
+			user: ownerUser,
+			searchParams: { startDate: '2020-01-01', endDate: '2024-12-31' }
+		});
+		const resp = await GET(event);
+		expect(resp.status).toBe(400);
+		const data = await resp.json();
+		expect(data.error).toContain('365');
+	});
+
+	it('returns 200 for a date range of exactly 365 days', async () => {
+		const { GET } = await import('../+server.js');
+		const event = makeEvent({
+			user: ownerUser,
+			searchParams: { startDate: '2024-01-01', endDate: '2024-12-31' }
+		});
+		const resp = await GET(event);
+		expect(resp.status).toBe(200);
+	});
+
+	it('returns 429 when rate limit is exceeded', async () => {
+		mockCheckRateLimit.mockResolvedValue({ allowed: false, resetInSecs: 30 });
+		const { GET } = await import('../+server.js');
+		const event = makeEvent({ user: ownerUser });
+		const resp = await GET(event);
+		expect(resp.status).toBe(429);
+		expect(resp.headers.get('Retry-After')).toBe('30');
+	});
 });
 
 // ─── Test: POST /api/analytics ────────────────────────────────────────────────
@@ -263,6 +303,7 @@ describe('GET /api/analytics', () => {
 describe('POST /api/analytics', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mockCheckRateLimit.mockResolvedValue({ allowed: true, resetInSecs: 0 });
 		// Setup connections mock for scheduleAnalyticsSync
 		mockDbSelectFn.mockReturnValue({
 			from: vi.fn().mockReturnValue({
@@ -313,6 +354,15 @@ describe('POST /api/analytics', () => {
 		const data = await resp.json();
 		expect(data.days).toBe(30);
 	});
+
+	it('returns 429 when rate limit is exceeded for POST', async () => {
+		mockCheckRateLimit.mockResolvedValue({ allowed: false, resetInSecs: 60 });
+		const { POST } = await import('../+server.js');
+		const event = makeEvent({ user: ownerUser, body: { days: 30 } });
+		const resp = await POST(event);
+		expect(resp.status).toBe(429);
+		expect(resp.headers.get('Retry-After')).toBe('60');
+	});
 });
 
 // ─── Test: GET /api/analytics/[locationId] ────────────────────────────────────
@@ -320,6 +370,7 @@ describe('POST /api/analytics', () => {
 describe('GET /api/analytics/[locationId]', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mockCheckRateLimit.mockResolvedValue({ allowed: true, resetInSecs: 0 });
 	});
 
 	it('returns 401 when not authenticated', async () => {
@@ -362,6 +413,28 @@ describe('GET /api/analytics/[locationId]', () => {
 		const resp = await mod.GET(event);
 		expect(resp.status).toBe(400);
 	});
+
+	it('returns 400 when date range exceeds 365 days', async () => {
+		const mod = await import('../[locationId]/+server.js');
+		const event = makeEvent({
+			user: ownerUser,
+			params: { locationId: 'loc-123' },
+			searchParams: { startDate: '2020-01-01', endDate: '2024-12-31' }
+		});
+		const resp = await mod.GET(event);
+		expect(resp.status).toBe(400);
+		const data = await resp.json();
+		expect(data.error).toContain('365');
+	});
+
+	it('returns 429 when rate limit is exceeded', async () => {
+		mockCheckRateLimit.mockResolvedValue({ allowed: false, resetInSecs: 45 });
+		const mod = await import('../[locationId]/+server.js');
+		const event = makeEvent({ user: ownerUser, params: { locationId: 'loc-123' } });
+		const resp = await mod.GET(event);
+		expect(resp.status).toBe(429);
+		expect(resp.headers.get('Retry-After')).toBe('45');
+	});
 });
 
 // ─── Test: GET /api/analytics/export ─────────────────────────────────────────
@@ -369,6 +442,7 @@ describe('GET /api/analytics/[locationId]', () => {
 describe('GET /api/analytics/export', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mockCheckRateLimit.mockResolvedValue({ allowed: true, resetInSecs: 0 });
 		setupEmptyDbResponse();
 	});
 
@@ -413,11 +487,37 @@ describe('GET /api/analytics/export', () => {
 		const resp = await mod.GET(event);
 		expect(resp.headers.get('cache-control')).toBe('no-store');
 	});
+
+	it('returns 400 when date range exceeds 365 days', async () => {
+		const mod = await import('../export/+server.js');
+		const event = makeEvent({
+			user: ownerUser,
+			searchParams: { startDate: '2020-01-01', endDate: '2024-12-31' }
+		});
+		const resp = await mod.GET(event);
+		expect(resp.status).toBe(400);
+		const text = await resp.text();
+		expect(text).toContain('365');
+	});
+
+	it('returns 429 when rate limit is exceeded', async () => {
+		mockCheckRateLimit.mockResolvedValue({ allowed: false, resetInSecs: 20 });
+		const mod = await import('../export/+server.js');
+		const event = makeEvent({ user: ownerUser });
+		const resp = await mod.GET(event);
+		expect(resp.status).toBe(429);
+		expect(resp.headers.get('Retry-After')).toBe('20');
+	});
 });
 
 // ─── Test: CSV injection in export ───────────────────────────────────────────
 
 describe('CSV export injection safety (end-to-end via export handler)', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockCheckRateLimit.mockResolvedValue({ allowed: true, resetInSecs: 0 });
+	});
+
 	it('escapes = prefix in location names', async () => {
 		// Setup DB to return a location with an injection-able name
 		let callCount = 0;

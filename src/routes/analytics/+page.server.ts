@@ -1,3 +1,4 @@
+import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types.js';
 import { requireRole } from '$lib/server/api/auth.js';
 import {
@@ -5,6 +6,8 @@ import {
 	getPerLocationAnalytics
 } from '$lib/server/analytics.js';
 import type { Platform } from '$lib/server/adapters/types.js';
+
+const MAX_DATE_RANGE_DAYS = 365;
 
 const VALID_PLATFORMS = ['google', 'facebook', 'apple', 'bing', 'yelp', 'tripadvisor', 'foursquare'];
 
@@ -41,6 +44,12 @@ export const load: PageServerLoad = async (event) => {
 	// If dates are logically reversed, swap them silently.
 	const [resolvedStart, resolvedEnd] =
 		startDate <= endDate ? [startDate, endDate] : [endDate, startDate];
+
+	// Enforce maximum date range to prevent full-table scans.
+	const diffMs = new Date(resolvedEnd).getTime() - new Date(resolvedStart).getTime();
+	if (diffMs > MAX_DATE_RANGE_DAYS * 86_400_000) {
+		throw error(400, `Date range cannot exceed ${MAX_DATE_RANGE_DAYS} days.`);
+	}
 
 	const platformParam = url.searchParams.get('platform');
 	const platform = platformParam && VALID_PLATFORMS.includes(platformParam)

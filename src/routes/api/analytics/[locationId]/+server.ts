@@ -11,10 +11,12 @@ import { json } from '@sveltejs/kit';
 import type { RequestEvent } from '@sveltejs/kit';
 import { requireRole } from '$lib/server/api/auth.js';
 import { internalError } from '$lib/server/api/errors.js';
+import { checkRateLimit } from '$lib/server/api/rateLimiter.js';
 import { getLocationAnalyticsDetail } from '$lib/server/analytics.js';
 import type { Platform } from '$lib/server/adapters/types.js';
 
 const VALID_PLATFORMS = ['google', 'facebook', 'apple', 'bing', 'yelp', 'tripadvisor', 'foursquare'];
+const MAX_DATE_RANGE_DAYS = 365;
 
 function defaultDateRange() {
 	const end = new Date();
@@ -34,6 +36,19 @@ function isValidDate(s: string): boolean {
 
 export async function GET(event: RequestEvent) {
 	const user = requireRole(event, 'owner', 'admin', 'editor', 'viewer');
+
+	const rl = await checkRateLimit({
+		key: `analytics:location:account:${user.accountId}`,
+		limit: 60,
+		windowSecs: 60
+	});
+	if (!rl.allowed) {
+		return json(
+			{ error: 'Too many requests.', retryAfter: rl.resetInSecs },
+			{ status: 429, headers: { 'Retry-After': String(rl.resetInSecs) } }
+		);
+	}
+
 	const { locationId } = event.params;
 	const { searchParams } = event.url;
 
@@ -55,6 +70,11 @@ export async function GET(event: RequestEvent) {
 
 	if (startDate > endDate) {
 		return json({ error: 'startDate must be before or equal to endDate.' }, { status: 400 });
+	}
+
+	const diffMs = new Date(endDate).getTime() - new Date(startDate).getTime();
+	if (diffMs > MAX_DATE_RANGE_DAYS * 86_400_000) {
+		return json({ error: `Date range cannot exceed ${MAX_DATE_RANGE_DAYS} days.` }, { status: 400 });
 	}
 
 	try {
