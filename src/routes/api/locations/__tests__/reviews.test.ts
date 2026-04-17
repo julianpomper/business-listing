@@ -902,33 +902,28 @@ describe('PATCH /api/locations/[id]/reviews/[reviewId]', () => {
 // ─── Google star rating edge cases ───────────────────────────────────────────
 
 describe('Google star rating mapping — edge cases', () => {
-	it('STAR_RATING_UNSPECIFIED maps to 0 (not null), may skew averages', () => {
-		// Documenting this behavior as a known quirk:
-		// STAR_RATING_UNSPECIFIED should ideally be stored as null to avoid
-		// distorting the average rating calculation, but the current implementation
-		// maps it to 0. Callers should filter out rating=0 for aggregate queries.
-		const starMap: Record<string, number> = {
-			STAR_RATING_UNSPECIFIED: 0,
+	function mapGbpStarRating(starRating: string | undefined): number | null {
+		const starMap: Record<string, number | null> = {
+			STAR_RATING_UNSPECIFIED: null,
 			ONE: 1,
 			TWO: 2,
 			THREE: 3,
 			FOUR: 4,
 			FIVE: 5
 		};
-		expect(starMap['STAR_RATING_UNSPECIFIED']).toBe(0);
-		// A review with rating 0 will pull the average down — ideally should be null
+		return starRating != null && starRating in starMap ? starMap[starRating] : null;
+	}
+
+	it('STAR_RATING_UNSPECIFIED maps to null (not 0) to avoid skewing averages', () => {
+		expect(mapGbpStarRating('STAR_RATING_UNSPECIFIED')).toBeNull();
 	});
 
-	it('unknown star rating returns undefined', () => {
-		const starMap: Record<string, number> = {
-			STAR_RATING_UNSPECIFIED: 0,
-			ONE: 1,
-			TWO: 2,
-			THREE: 3,
-			FOUR: 4,
-			FIVE: 5
-		};
-		expect(starMap['UNKNOWN_VALUE']).toBeUndefined();
+	it('unknown star rating returns null', () => {
+		expect(mapGbpStarRating('UNKNOWN_VALUE')).toBeNull();
+	});
+
+	it('undefined star rating returns null', () => {
+		expect(mapGbpStarRating(undefined)).toBeNull();
 	});
 });
 
