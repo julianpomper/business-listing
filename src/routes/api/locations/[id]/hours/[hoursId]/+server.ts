@@ -7,7 +7,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { db } from '$lib/server/db.js';
 import { locations, openingHours } from '$lib/server/db/schema/index.js';
 import { eq, and } from 'drizzle-orm';
-import { requireAuth } from '$lib/server/api/auth.js';
+import { requireAuth, requireApiKeyScope } from '$lib/server/api/auth.js';
 import { parseBody } from '$lib/server/api/validate.js';
 import { notFound, internalError, forbidden } from '$lib/server/api/errors.js';
 import { UpdateLocationHoursSchema } from '$lib/server/api/schemas.js';
@@ -30,6 +30,7 @@ async function getOwnedHourEntry(accountId: string, locationId: string, hoursId:
 
 export async function PUT(event: RequestEvent) {
 	const user = requireAuth(event);
+	requireApiKeyScope(event, 'locations:write');
 	const { id, hoursId } = event.params as { id: string; hoursId: string };
 
 	if (user.role === 'viewer') throw forbidden();
@@ -62,6 +63,7 @@ export async function PUT(event: RequestEvent) {
 
 export async function DELETE(event: RequestEvent) {
 	const user = requireAuth(event);
+	requireApiKeyScope(event, 'locations:write');
 	const { id, hoursId } = event.params as { id: string; hoursId: string };
 
 	if (user.role === 'viewer') throw forbidden();

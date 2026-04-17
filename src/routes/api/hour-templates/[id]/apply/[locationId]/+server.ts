@@ -21,13 +21,15 @@ import {
 	openingHours
 } from '$lib/server/db/schema/index.js';
 import { eq, and, inArray } from 'drizzle-orm';
-import { requireAuth } from '$lib/server/api/auth.js';
+import { requireAuth, requireApiKeyScope } from '$lib/server/api/auth.js';
 import { parseBody } from '$lib/server/api/validate.js';
 import { notFound, internalError, forbidden } from '$lib/server/api/errors.js';
 import { ApplyTemplateSchema } from '$lib/server/api/schemas.js';
+import { writeAuditLog, requestContext } from '$lib/server/audit.js';
 
 export async function POST(event: RequestEvent) {
 	const user = requireAuth(event);
+	requireApiKeyScope(event, 'locations:write');
 	const { id: templateId, locationId } = event.params as { id: string; locationId: string };
 
 	if (user.role === 'viewer') throw forbidden();
@@ -96,6 +98,23 @@ export async function POST(event: RequestEvent) {
 			.select()
 			.from(openingHours)
 			.where(eq(openingHours.locationId, locationId));
+
+		const typesApplied = [...new Set(entries.map((e) => e.type))];
+		writeAuditLog({
+			accountId: user.accountId,
+			userId: user.id,
+			action: 'location_hours_template_applied',
+			entityType: 'location',
+			entityId: locationId,
+			metadata: JSON.stringify({
+				templateId,
+				templateName: template.name,
+				mode,
+				appliedCount: entries.length,
+				typesApplied
+			}),
+			...requestContext(event.request)
+		});
 
 		return json({
 			data: updatedHours,
