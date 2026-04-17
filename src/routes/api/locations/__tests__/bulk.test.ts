@@ -10,16 +10,19 @@ import type { AuthUser } from '$lib/types/auth.js';
 
 const mockSelect = vi.fn();
 const mockUpdate = vi.fn();
+const mockInsert = vi.fn();
 
 vi.mock('$lib/server/db.js', () => ({
 	db: {
 		select: mockSelect,
-		update: mockUpdate
+		update: mockUpdate,
+		insert: mockInsert
 	}
 }));
 
 vi.mock('$lib/server/db/schema/index.js', () => ({
-	locations: { id: 'id', accountId: 'accountId', name: 'name', status: 'status' }
+	locations: { id: 'id', accountId: 'accountId', name: 'name', status: 'status' },
+	auditLogs: {}
 }));
 
 vi.mock('drizzle-orm', () => ({
@@ -80,6 +83,11 @@ describe('POST /api/locations/bulk', () => {
 
 	beforeEach(async () => {
 		vi.resetAllMocks();
+		mockInsert.mockReturnValue({
+			values: vi.fn().mockReturnValue({
+				catch: vi.fn()
+			})
+		});
 		({ POST } = await import('../bulk/+server.js'));
 	});
 
@@ -203,7 +211,7 @@ describe('GET /api/locations/export', () => {
 
 		const event = makeEvent({
 			user: editorUser,
-			searchParams: { ids: 'loc-1,loc-2' }
+			searchParams: { ids: '00000000-0000-0000-0000-000000000001,00000000-0000-0000-0000-000000000002' }
 		});
 
 		const res = await GET(event);
@@ -273,8 +281,10 @@ describe('GET /api/locations/export', () => {
 
 		// Each formula-trigger character must be prefixed with a tab so spreadsheets
 		// do not evaluate the cell as a formula.
-		expect(text).not.toContain('=HYPERLINK');
+		// The tab-prefixed form must be present:
 		expect(text).toContain('\t=HYPERLINK');
+		// And =HYPERLINK must NOT appear at a CSV field boundary (unprotected):
+		expect(text).not.toMatch(/[,\r\n]"?=HYPERLINK/);
 		expect(text).toContain('\t+1-555-0100');
 		expect(text).toContain('\t-malicious');
 		expect(text).toContain('\t@user');

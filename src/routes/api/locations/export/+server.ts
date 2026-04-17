@@ -10,6 +10,7 @@
  * Max 10 000 rows per export to avoid runaway memory usage.
  */
 import type { RequestEvent } from '@sveltejs/kit';
+import { json } from '@sveltejs/kit';
 import { db } from '$lib/server/db.js';
 import { locations } from '$lib/server/db/schema/index.js';
 import { eq, and, ilike, inArray } from 'drizzle-orm';
@@ -80,11 +81,17 @@ export async function GET(event: RequestEvent) {
 
 		if (query.ids) {
 			// Explicit selection: parse comma-separated UUIDs, cap at 100
+			const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 			const idList = query.ids
 				.split(',')
 				.map((s) => s.trim())
 				.filter(Boolean)
 				.slice(0, 100);
+
+			const invalidIds = idList.filter((id) => !UUID_RE.test(id));
+			if (invalidIds.length > 0) {
+				return json({ error: 'Invalid id format — all ids must be UUIDs' }, { status: 400 });
+			}
 
 			if (idList.length === 0) {
 				rows = [];

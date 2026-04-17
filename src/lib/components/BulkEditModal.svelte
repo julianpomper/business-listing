@@ -69,6 +69,10 @@
 		try {
 			await onSave(updates);
 			onClose();
+		} catch {
+			// Error is surfaced via the page's bulkActionError banner.
+			// Close the modal so that banner becomes visible to the user.
+			onClose();
 		} finally {
 			saving = false;
 		}

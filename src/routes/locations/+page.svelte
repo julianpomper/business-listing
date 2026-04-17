@@ -96,7 +96,8 @@
 
 		if (!res.ok) {
 			const body = await res.json().catch(() => ({}));
-			throw new Error(body?.error ?? 'Bulk update failed');
+			bulkActionError = body?.error ?? 'Bulk update failed';
+			throw new Error(bulkActionError);
 		}
 
 		const { meta: resultMeta } = await res.json();
