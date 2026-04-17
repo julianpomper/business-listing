@@ -87,6 +87,27 @@ export interface MediaUploadResult {
 	error?: string;
 }
 
+/** A duplicate candidate returned by searchDuplicates */
+export interface DuplicateCandidate {
+	/** Platform-native external ID of the duplicate listing */
+	externalId: string;
+	/** Business name as it appears on the platform */
+	name: string;
+	/** Full formatted address */
+	address?: string;
+	/** Public URL on the platform */
+	listingUrl?: string;
+	/** Raw platform metadata (e.g. place details JSON) */
+	metadata?: Record<string, unknown>;
+}
+
+export interface SuppressionResult {
+	success: boolean;
+	/** Platform-native ID that was suppressed (may differ from requested if merged) */
+	suppressedExternalId?: string;
+	error?: string;
+}
+
 export interface OAuthTokens {
 	accessToken: string;
 	refreshToken?: string;
@@ -193,4 +214,26 @@ export interface PlatformAdapter {
 		media: AdapterMedia,
 		credentials: AdapterCredentials
 	): Promise<MediaUploadResult>;
+
+	/**
+	 * Search the platform for listings that may be duplicates of the given location.
+	 * Optional — adapters that don't support duplicate search omit this method.
+	 * Returns a list of candidate duplicate listings (excluding the canonical externalId).
+	 */
+	searchDuplicates?(
+		location: AdapterLocation,
+		canonicalExternalId: string | null,
+		credentials: AdapterCredentials
+	): Promise<DuplicateCandidate[]>;
+
+	/**
+	 * Request suppression of a duplicate listing on the platform.
+	 * Optional — adapters that don't support suppression omit this method.
+	 * On Google, this maps to the reportGoogleLocation / Business Profile duplicate flow.
+	 */
+	suppressDuplicate?(
+		duplicateExternalId: string,
+		canonicalExternalId: string,
+		credentials: AdapterCredentials
+	): Promise<SuppressionResult>;
 }

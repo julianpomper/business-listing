@@ -8,7 +8,7 @@
 	import ValidationWarnings from '$lib/components/ValidationWarnings.svelte';
 
 	let { data } = $props();
-	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems, health, assignedLabels, allLabels, recentAuditLogs, hours, hourTemplates, validationReport, pendingChangeEvents } = $derived(data);
+	const { location, listings, recentJobs, reviewStats, recentReviews, mediaItems, health, assignedLabels, allLabels, recentAuditLogs, hours, hourTemplates, validationReport, pendingChangeEvents, activeDuplicates } = $derived(data);
 
 	// ── Protection / change events ────────────────────────────────────────────────
 	let changeEvents = $state<typeof pendingChangeEvents>(pendingChangeEvents);
@@ -379,6 +379,26 @@
 		<div class="mb-6">
 			<h2 class="text-sm font-medium text-gray-700 mb-2">Platform readiness</h2>
 			<ValidationWarnings platforms={validationReport.platforms} compact={true} />
+		</div>
+	{/if}
+
+	<!-- Duplicate alert banner -->
+	{#if activeDuplicates && activeDuplicates.length > 0}
+		<div class="mb-6 flex items-center justify-between gap-4 bg-yellow-50 border border-yellow-200 rounded-xl px-5 py-4">
+			<div class="flex items-center gap-3">
+				<svg class="w-5 h-5 text-yellow-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+				</svg>
+				<span class="text-sm font-medium text-yellow-800">
+					{activeDuplicates.length} potential duplicate listing{activeDuplicates.length > 1 ? 's' : ''} detected
+				</span>
+			</div>
+			<a
+				href="/locations/{location.id}/duplicates"
+				class="shrink-0 text-sm font-medium text-yellow-800 underline hover:text-yellow-900"
+			>
+				Review duplicates
+			</a>
 		</div>
 	{/if}
 

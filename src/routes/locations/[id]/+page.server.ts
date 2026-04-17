@@ -12,9 +12,10 @@ import {
 	users,
 	openingHours,
 	hourTemplates,
-	listingChangeEvents
+	listingChangeEvents,
+	duplicateListings
 } from '$lib/server/db/schema/index.js';
-import { eq, and, desc, count, avg, asc } from 'drizzle-orm';
+import { eq, and, desc, count, avg, asc, inArray } from 'drizzle-orm';
 import { error } from '@sveltejs/kit';
 import type { ServerLoadEvent } from '@sveltejs/kit';
 import { getPresignedUrl } from '$lib/server/minio.js';
@@ -33,7 +34,7 @@ export const load = async (event: ServerLoadEvent) => {
 
 	if (!location) throw error(404, 'Location not found');
 
-	const [listings, recentJobs, reviewStats, recentReviews, mediaItems, healthReport, assignedLabelRows, allLabels, recentAuditLogs, locationHours, templates, recentChangeEvents] = await Promise.all([
+	const [listings, recentJobs, reviewStats, recentReviews, mediaItems, healthReport, assignedLabelRows, allLabels, recentAuditLogs, locationHours, templates, recentChangeEvents, activeDuplicates] = await Promise.all([
 		db.select().from(platformListings).where(eq(platformListings.locationId, id)),
 		db
 			.select()
@@ -118,7 +119,17 @@ export const load = async (event: ServerLoadEvent) => {
 				)
 			)
 			.orderBy(desc(listingChangeEvents.detectedAt))
-			.limit(10)
+			.limit(10),
+		db
+			.select()
+			.from(duplicateListings)
+			.where(
+				and(
+					eq(duplicateListings.locationId, id),
+					inArray(duplicateListings.status, ['detected', 'confirmed', 'error'])
+				)
+			)
+			.orderBy(desc(duplicateListings.detectedAt))
 	]);
 
 	// Attach presigned URLs to media items (1 hour TTL)
@@ -177,6 +188,7 @@ export const load = async (event: ServerLoadEvent) => {
 		pendingChangeEvents: recentChangeEvents.map((e) => ({
 			...e,
 			fieldDiffs: JSON.parse(e.fieldDiffs)
-		}))
+		})),
+		activeDuplicates
 	};
 };

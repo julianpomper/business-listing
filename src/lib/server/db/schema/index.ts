@@ -17,3 +17,4 @@ export * from './location_labels.js';
 export * from './hour_templates.js';
 export * from './listing_change_events.js';
 export * from './location_analytics.js';
+export * from './duplicate_listings.js';

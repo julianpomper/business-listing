@@ -255,7 +255,7 @@ export class SvelteKitBullBoardAdapter implements IServerAdapter {
 
 import { createBullBoard } from '@bull-board/api';
 import { BullMQAdapter } from '@bull-board/api/bullMQAdapter';
-import { getSyncQueue } from './queues.js';
+import { getSyncQueue, getDuplicateScanQueue } from './queues.js';
 
 let _adapter: SvelteKitBullBoardAdapter | null = null;
 
@@ -264,7 +264,10 @@ export function getBullBoardAdapter(): SvelteKitBullBoardAdapter {
 		_adapter = new SvelteKitBullBoardAdapter({ basePath: '/admin/queue' });
 
 		createBullBoard({
-			queues: [new BullMQAdapter(getSyncQueue())],
+			queues: [
+				new BullMQAdapter(getSyncQueue()),
+				new BullMQAdapter(getDuplicateScanQueue())
+			],
 			serverAdapter: _adapter,
 			options: {
 				uiConfig: { boardTitle: 'ListFlow Queue' }

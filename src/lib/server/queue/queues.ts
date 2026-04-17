@@ -156,3 +156,61 @@ export async function enqueuePollJob(data: PollJobData, opts?: { delay?: number 
 	const job = await queue.add('poll_listing', data, { delay: opts?.delay });
 	return job.id!;
 }
+
+// ─── Duplicate scan queue ─────────────────────────────────────────────────────
+
+export const DUPLICATE_SCAN_QUEUE_NAME = 'duplicate-scan-queue';
+
+export interface DuplicateScanJobData {
+	locationId: string;
+	/** Platform to scan. If omitted, all active platform connections are scanned. */
+	platform?: string;
+}
+
+export interface DuplicateSuppressionJobData {
+	duplicateListingId: string;
+}
+
+let _dupScanQueue: Queue<DuplicateScanJobData | DuplicateSuppressionJobData> | null = null;
+
+export function getDuplicateScanQueue(): Queue<DuplicateScanJobData | DuplicateSuppressionJobData> {
+	if (!_dupScanQueue) {
+		_dupScanQueue = new Queue<DuplicateScanJobData | DuplicateSuppressionJobData>(
+			DUPLICATE_SCAN_QUEUE_NAME,
+			{
+				connection: getConnectionOptions(),
+				defaultJobOptions: {
+					attempts: 3,
+					backoff: { type: 'exponential', delay: 5000 },
+					removeOnComplete: { count: 200 },
+					removeOnFail: { count: 100 }
+				}
+			}
+		);
+	}
+	return _dupScanQueue;
+}
+
+export async function resetDuplicateScanQueue(): Promise<void> {
+	if (_dupScanQueue) {
+		await _dupScanQueue.close();
+		_dupScanQueue = null;
+	}
+}
+
+export async function enqueueDuplicateScan(
+	data: DuplicateScanJobData,
+	opts?: { delay?: number }
+): Promise<string> {
+	const queue = getDuplicateScanQueue();
+	const job = await queue.add('duplicate_scan', data, { delay: opts?.delay });
+	return job.id!;
+}
+
+export async function enqueueDuplicateSuppression(
+	data: DuplicateSuppressionJobData
+): Promise<string> {
+	const queue = getDuplicateScanQueue();
+	const job = await queue.add('duplicate_suppression', data);
+	return job.id!;
+}
