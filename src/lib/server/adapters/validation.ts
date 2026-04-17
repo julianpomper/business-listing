@@ -181,12 +181,15 @@ export function normalisePhone(raw: string): string {
 	if (!raw) return raw;
 	// Remove common noise
 	const stripped = raw.replace(/[^\d+\s\-().x]/gi, '').trim();
+	// Strip extension (x<digits>) before digit-counting so "2175550199x42" is
+	// recognised as a 10-digit US number, not a 12-digit unknown number.
+	const withoutExt = stripped.replace(/x\d+$/i, '').trim();
 	// If it looks like a US number (10 digits, no country code) add +1
-	const digitsOnly = stripped.replace(/\D/g, '');
-	if (digitsOnly.length === 10 && !stripped.startsWith('+')) {
+	const digitsOnly = withoutExt.replace(/\D/g, '');
+	if (digitsOnly.length === 10 && !withoutExt.startsWith('+')) {
 		return `+1 (${digitsOnly.slice(0, 3)}) ${digitsOnly.slice(3, 6)}-${digitsOnly.slice(6)}`;
 	}
-	if (digitsOnly.length === 11 && digitsOnly.startsWith('1') && !stripped.startsWith('+')) {
+	if (digitsOnly.length === 11 && digitsOnly.startsWith('1') && !withoutExt.startsWith('+')) {
 		return `+1 (${digitsOnly.slice(1, 4)}) ${digitsOnly.slice(4, 7)}-${digitsOnly.slice(7)}`;
 	}
 	return stripped;
@@ -200,7 +203,8 @@ export function normalisePhone(raw: string): string {
  */
 export function enforceUrlProtocol(raw: string, preferHttps = true): string {
 	if (!raw) return raw;
-	if (/^https?:\/\//i.test(raw)) return raw;
+	// Already has any URI scheme (http, https, ftp, etc.) — leave it alone.
+	if (/^[a-z][a-z0-9+\-.]*:\/\//i.test(raw)) return raw;
 	return `${preferHttps ? 'https' : 'http'}://${raw}`;
 }
 
@@ -278,6 +282,9 @@ function validateForPlatform(
 	// ── Website URL ───────────────────────────────────────────────────────────
 	if (location.website) {
 		if (!/^https?:\/\//i.test(location.website)) {
+			// No http/https prefix — emit one error and stop; don't also run the
+			// structural check (which would emit a second "not a valid URL" error
+			// for the same field on the same input).
 			issues.push({
 				field: 'website',
 				label: 'Website URL',
@@ -285,26 +292,29 @@ function validateForPlatform(
 				message: 'Website URL must include http:// or https:// protocol.',
 				suggestion: enforceUrlProtocol(location.website)
 			});
-		} else if (limits.urlMustBeHttps && /^http:\/\//i.test(location.website)) {
-			issues.push({
-				field: 'website',
-				label: 'Website URL',
-				severity: 'warning',
-				message: `${PLATFORM_NAMES[platform]} prefers HTTPS URLs.`,
-				suggestion: location.website.replace(/^http:\/\//i, 'https://')
-			});
-		}
+		} else {
+			// Has http/https prefix — check https preference and structural validity.
+			if (limits.urlMustBeHttps && /^http:\/\//i.test(location.website)) {
+				issues.push({
+					field: 'website',
+					label: 'Website URL',
+					severity: 'warning',
+					message: `${PLATFORM_NAMES[platform]} prefers HTTPS URLs.`,
+					suggestion: location.website.replace(/^http:\/\//i, 'https://')
+				});
+			}
 
-		// Validate URL structure
-		try {
-			new URL(location.website);
-		} catch {
-			issues.push({
-				field: 'website',
-				label: 'Website URL',
-				severity: 'error',
-				message: 'Website URL is not a valid URL.'
-			});
+			// Validate URL structure only when the protocol is already present.
+			try {
+				new URL(location.website);
+			} catch {
+				issues.push({
+					field: 'website',
+					label: 'Website URL',
+					severity: 'error',
+					message: 'Website URL is not a valid URL.'
+				});
+			}
 		}
 	}
 
