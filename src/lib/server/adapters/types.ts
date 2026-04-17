@@ -59,7 +59,7 @@ export interface AdapterReview {
 	externalId: string;
 	reviewerName?: string;
 	reviewerPhotoUrl?: string;
-	rating?: number; // 1-5, null for text-only
+	rating?: number | null; // 1-5, null for text-only or unspecified
 	body?: string;
 	language?: string;
 	isVerified?: boolean;
